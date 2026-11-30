@@ -1,0 +1,458 @@
+# Test Strategy
+
+## Safe QR Scanner
+
+**Document status:** Initial test strategy  
+**Scope:** Mobile application, backend API, analysis workers, security controls, privacy behavior, integration and release validation
+
+---
+
+## 1. Purpose
+
+This document defines how Safe QR Scanner should be tested. Because the product handles hostile QR payloads and intentionally visits hostile URLs, testing must cover not only normal functionality but also security boundaries, abuse resistance, privacy behavior, and honest failure handling.
+
+A feature is not complete merely because it works in the happy path. For this product, a feature is complete only when it also fails safely.
+
+---
+
+## 2. Testing objectives
+
+1. Prove scanning never automatically invokes scanned content.
+2. Prove payload classification is accurate and side-effect free.
+3. Prove remote analysis cannot reach prohibited internal destinations.
+4. Prove browser jobs are isolated, bounded, and cleaned up.
+5. Prove reports are understandable and do not overclaim safety.
+6. Prove privacy retention and redaction behavior.
+7. Prove backend/mobile contracts remain compatible.
+8. Prove abuse and failure states are handled gracefully.
+
+---
+
+## 3. Test levels
+
+```text
+Unit tests
+Component/widget tests
+API contract tests
+Worker/integration tests
+Security regression tests
+End-to-end tests
+Real-device tests
+Operational/load tests
+User-comprehension/accessibility tests
+```
+
+---
+
+## 4. Mobile testing
+
+### 4.1 Payload classifier unit tests
+
+Each supported payload type requires positive and negative tests.
+
+#### URL cases
+
+- standard HTTPS URL
+- HTTP URL
+- URL with query/fragment
+- internationalized/punycode domain
+- IP-literal host
+- unusual port
+- embedded username/password
+- URL shortener-like domain
+- malformed URLs
+- extremely long URLs
+
+#### Non-URL cases
+
+- Wi-Fi WPA/WEP/open configurations
+- Wi-Fi payload with password
+- phone number
+- SMS URI with prefilled message
+- email URI
+- vCard/MECARD contact
+- geo URI
+- calendar event
+- payment/cryptocurrency URI
+- custom application scheme
+- plain text
+- empty/control-character/binary-like payloads
+
+### Required assertions
+
+- correct type classification
+- no platform action invoked during parsing
+- sensitive fields redacted where required
+- malformed payloads do not crash the app
+- unknown payloads remain unknown rather than being guessed as safe URLs
+
+### 4.2 Widget tests
+
+Test that result screens:
+
+- display payload type clearly
+- display raw or redacted content appropriately
+- show correct warnings for sensitive actions
+- expose copy/open actions only where appropriate
+- require additional confirmation for high-risk external opens
+- handle offline mode accurately
+- display unknown/failed analysis states correctly
+
+### 4.3 Scanner behavior tests
+
+- duplicate scan suppression
+- torch toggle behavior
+- permission granted flow
+- permission denied flow
+- permission permanently denied flow
+- camera unavailable behavior
+- returning to scanner after result flow
+
+### 4.4 API-client tests
+
+Using mocked HTTP responses:
+
+- job creation success
+- validation error handling
+- queued/running polling
+- completed report parsing
+- failed/unknown report parsing
+- expired report handling
+- missing screenshot handling
+- timeout behavior
+- malformed server response handling
+
+### 4.5 Real-device testing
+
+Required before release:
+
+- Android camera scanning under normal/low light
+- iOS camera scanning under normal/low light
+- permission behavior
+- screen-reader behavior
+- small/large screen layouts
+- app backgrounding during analysis
+- network loss during analysis
+- high-risk warning flow
+
+---
+
+## 5. Backend API testing
+
+### 5.1 Schema and validation tests
+
+Test `POST /api/v1/analyses` with:
+
+- valid HTTPS URL
+- valid HTTP URL
+- unsupported schemes
+- malformed URL
+- empty body
+- missing URL field
+- URL exceeding length limit
+- oversized request body
+- embedded credentials
+- direct IP-literal addresses
+- invalid JSON
+
+### 5.2 Job lifecycle tests
+
+- create job returns `202`
+- initial state is `queued`
+- worker pickup moves state to `running`
+- successful worker completion moves state to `completed`
+- worker failure moves state to `failed` or retry according to policy
+- expiration produces `expired` behavior
+- duplicate/canonical submissions behave as designed
+
+### 5.3 Report serialization tests
+
+- all required fields present
+- optional screenshot absent/present cases
+- unknown fields tolerated by mobile client model tests
+- enum values correct
+- report version included
+- internal worker/storage details not exposed
+
+### 5.4 Error contract tests
+
+- stable machine-readable error codes
+- no internal network topology leaked
+- no stack traces in production responses
+- rate-limit responses consistent
+- not-found/expired behavior does not reveal unnecessary information
+
+---
+
+## 6. Security regression tests
+
+These tests are mandatory before real-user exposure.
+
+### 6.1 SSRF and network-policy tests
+
+Test rejection or safe handling for:
+
+- `127.0.0.1`
+- `localhost`
+- IPv6 loopback `::1`
+- `0.0.0.0`
+- `10.0.0.0/8` examples
+- `172.16.0.0/12` examples
+- `192.168.0.0/16` examples
+- link-local `169.254.0.0/16`
+- cloud metadata `169.254.169.254`
+- multicast/reserved ranges
+- decimal IP representations
+- octal/hex IP representations accepted by parsers
+- IPv6-mapped IPv4 forms
+- redirects from public URLs to private targets
+- redirects to unsupported schemes
+- DNS names resolving to prohibited addresses
+- repeated DNS rebinding attempts where practical
+
+### 6.2 Redirect tests
+
+- normal single redirect
+- multi-hop redirect
+- cross-domain redirect
+- redirect loop
+- excessive redirect chain
+- redirect to unsupported scheme
+- redirect to prohibited IP
+- redirect preserving sensitive query strings
+
+### 6.3 Browser/worker tests
+
+- browser closes after success
+- browser closes after crash/timeout
+- browser storage is not shared across jobs
+- downloads remain inside sandbox
+- resource limits terminate abusive pages
+- worker cannot access prohibited network ranges when egress controls are active
+- worker restart does not corrupt unrelated jobs
+
+### 6.4 Artifact tests
+
+- screenshot has correct content type
+- screenshot expires correctly
+- artifact IDs/paths are unguessable
+- expired artifacts cannot be accessed
+- raw HTML/download artifacts are not exposed
+- malformed images do not crash report rendering
+
+---
+
+## 7. Privacy tests
+
+### 7.1 Data minimization tests
+
+- analysis request contains only the URL
+- non-URL payloads are not sent remotely by default
+- logs do not routinely contain full payloads
+- telemetry does not include scan history or device identifiers
+- error logs redact secrets/tokens
+
+### 7.2 Retention tests
+
+- jobs receive expiration timestamps
+- expired screenshots become inaccessible
+- cleanup task deletes artifacts
+- browser workspace deletion occurs after success and failure
+- local mobile history deletion works completely
+
+### 7.3 UI privacy tests
+
+- Wi-Fi password hidden by default
+- deliberate reveal action works
+- copy actions warn for sensitive content where appropriate
+- remote-analysis disclosure is visible before submission
+
+---
+
+## 8. Risk-scoring and report tests
+
+### 8.1 Deterministic scoring tests
+
+Given controlled evidence fixtures, verify:
+
+- known threat match produces high risk
+- credential form increases risk appropriately
+- download attempt increases risk
+- redirect-only does not automatically mean malicious
+- unreachable page produces unknown/failure rather than low risk
+- missing threat intelligence reduces confidence rather than pretending certainty
+
+### 8.2 Explanation tests
+
+- every report has at least one explanation when risk is elevated
+- no report uses absolute “safe” language
+- unknown results explain lack of evidence
+- technical details are consistent with user-facing summary
+
+### 8.3 Fixture pages
+
+Create controlled test pages for:
+
+- benign static content
+- password form
+- payment form
+- fake login branding
+- automatic download attempt
+- permission prompt
+- multiple redirects
+- mixed redirect domains
+- invalid TLS in controlled environment
+- unreachable/slow page
+- page with large resource usage
+
+These fixtures should be locally controlled and never rely on real malicious sites.
+
+---
+
+## 9. Integration and end-to-end tests
+
+### 9.1 Local integration environment
+
+Use controlled local services where possible:
+
+- mock target web server
+- API service
+- queue
+- worker
+- metadata storage
+- artifact storage
+
+Important: tests involving private-address rejection must not accidentally scan real infrastructure.
+
+### 9.2 End-to-end happy path
+
+1. scan or simulate scanning a test QR URL
+2. classify as HTTPS
+3. submit analysis
+4. job becomes queued/running/completed
+5. mobile displays final report
+6. screenshot loads
+7. user chooses close/copy/open externally explicitly
+
+### 9.3 End-to-end adverse paths
+
+- offline during scan
+- API unavailable
+- worker unavailable
+- analysis timeout
+- screenshot unavailable
+- high-risk report
+- expired report
+- prohibited destination
+
+---
+
+## 10. Performance and load testing
+
+Measure:
+
+- QR detection responsiveness
+- local classification latency
+- API job-creation latency
+- queue latency
+- end-to-end analysis duration
+- report render time
+- screenshot load time
+
+Load/abuse scenarios:
+
+- many simultaneous analysis requests
+- repeated same-URL submissions
+- queue saturation
+- large redirect chains
+- resource-heavy target pages
+- workers crashing repeatedly
+
+Expected behavior under overload should be controlled backpressure, not unbounded resource consumption.
+
+---
+
+## 11. Accessibility and usability testing
+
+Test with:
+
+- screen readers
+- large text settings
+- high-contrast display settings
+- one-handed/mobile layouts
+- non-technical users
+
+Important comprehension checks:
+
+- user understands scan did not automatically open anything
+- user understands remote analysis means opening remotely
+- user can distinguish unknown from low risk
+- user understands no-major-indicators is not a guarantee
+- warnings are understandable without jargon
+
+---
+
+## 12. CI/CD test gates
+
+Recommended minimum CI gates:
+
+### Mobile pull request
+
+- formatting/static analysis
+- unit tests
+- widget tests
+- dependency/lockfile consistency
+
+### Backend pull request
+
+- linting/type checks where configured
+- unit tests
+- API contract tests
+- security regression tests for URL policy
+- Docker build validation
+
+### Before beta/release
+
+- end-to-end integration test
+- real-device smoke tests
+- privacy retention test
+- abuse/load test
+- security checklist review
+- user-copy review
+
+---
+
+## 13. Manual exploratory testing
+
+Automated tests cannot cover all deception or usability cases. Manual testing should include:
+
+- QR stickers in realistic physical contexts
+- damaged/partially obscured QR codes
+- unusual lighting and angles
+- visually deceptive result screens
+- copied/pasted test payloads
+- app interruption/backgrounding
+- low-storage or low-memory device conditions where practical
+
+---
+
+## 14. Test-data rules
+
+- Do not use real malicious infrastructure as ordinary test fixtures.
+- Use controlled local mocks and recorded/static examples where possible.
+- Do not commit real personal QR payloads, tokens, private URLs, or screenshots.
+- Synthetic test URLs should use reserved domains such as `example.com`, `example.net`, or locally controlled hostnames.
+
+---
+
+## 15. Definition of done for security-critical features
+
+A security-critical feature is done only when:
+
+- normal behavior is tested
+- malicious input behavior is tested
+- failure behavior is tested
+- privacy/logging behavior is tested
+- abuse behavior is considered
+- documentation matches implementation
+- regressions are covered by automated tests where practical
