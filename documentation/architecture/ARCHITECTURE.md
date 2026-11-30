@@ -12,7 +12,7 @@
 Safe QR Scanner is composed of three primary trust zones:
 
 1. **Mobile client** — scans and classifies QR payloads, displays reports, and never automatically acts on scanned content.
-2. **API/control plane** — validates requests, creates analysis jobs, applies abuse controls, stores metadata, and returns sanitized results.
+2. **API/control plane** — validates requests, creates analysis jobs, applies abuse controls, coordinates ephemeral job state, and returns sanitized results.
 3. **Sandbox execution plane** — opens untrusted URLs in disposable, isolated browser environments and extracts limited evidence.
 
 The most important boundary is between the control plane and the sandbox execution plane. The public API must never directly execute untrusted web content in its own process or container.
@@ -33,7 +33,7 @@ The most important boundary is between the control plane and the sandbox executi
 │  REST API → validation → rate limiting → job creation           │
 │       │                                  │                      │
 │       │                                  ▼                      │
-│       │                         Analysis metadata store         │
+│       │                      Ephemeral job/result store         │
 │       │                                  │                      │
 │       └────── status/results ◄───────────┘                      │
 │                          │                                      │
@@ -99,7 +99,8 @@ The mobile client is responsible for:
 - Communication with the backend analysis API
 - Polling or otherwise retrieving analysis status/results
 - Rendering reports and screenshots safely
-- Optional local-only scan history
+- Local-only scan history and report persistence using SQLite
+- A dedicated Data & Storage screen showing local usage and deletion controls
 
 The mobile client is not responsible for:
 
@@ -140,6 +141,13 @@ lib/
 │   │   ├── analysis_report_screen.dart
 │   │   └── analysis_controller.dart
 │   ├── history/
+│   │   ├── history_screen.dart
+│   │   ├── history_controller.dart
+│   │   └── scan_history_repository.dart
+│   ├── storage_management/
+│   │   ├── data_storage_screen.dart
+│   │   ├── storage_usage_service.dart
+│   │   └── local_data_deletion_service.dart
 │   └── settings/
 └── l10n/                         # when localization is added
 ```
@@ -181,8 +189,10 @@ Classification must be side-effect free. Parsing a URI must not invoke it.
 - Require an additional warning for suspicious/high-risk results.
 - Use HTTPS only for backend communication.
 - Do not log full sensitive payloads in production builds.
-- Store history only locally unless explicit sync is later added.
+- Store scan history and report copies only locally; no cloud synchronization is part of the target product.
 - Redact Wi-Fi passwords and token-like secrets by default.
+- Deletion flows must remove both SQLite rows and associated screenshot/artifact files.
+- Local data usage must be measurable and visible to the user.
 - Prefer platform secure storage only if future secrets or tokens are necessary.
 
 ### 3.5 API communication model
@@ -271,7 +281,7 @@ The exact folder naming can be adapted to the existing template, but the separat
 
 ### 4.3 Control-plane trust assumptions
 
-The API server is trusted to validate requests and coordinate work, but it is not trusted as a browser execution environment. Compromise of a sandbox worker should not imply compromise of the API host, database credentials, or unrelated infrastructure.
+The API server is trusted to validate requests and coordinate work, but it is not trusted as a browser execution environment. Compromise of a sandbox worker should not imply compromise of the API host, Redis/queue credentials, or unrelated infrastructure.
 
 The worker should not need access to:
 
@@ -280,7 +290,7 @@ The worker should not need access to:
 - Private service subnets
 - User-device data
 - Long-lived signing keys
-- Production databases containing unrelated data
+- Persistent production data stores containing unrelated data
 
 ---
 
@@ -617,19 +627,23 @@ The egress proxy is part of the security boundary and should not run inside the 
 
 ## 9. Data architecture
 
-### 9.1 Analysis metadata
+The target product is intentionally simple and privacy-preserving. It does not require user accounts, cloud synchronization, or a durable backend database. The backend needs only enough state to coordinate active analyses and return results before expiration. Persistence may exist on the mobile device itself, but only as local-only, user-controlled scan history/report data.
 
-Example logical model:
+### 9.1 Ephemeral analysis state
+
+Analysis job state is stored temporarily in Redis or an equivalent short-lived store shared by the API and worker.
+
+Example logical record:
 
 ```text
-AnalysisJob
-├── id
+analysis:{id}
 ├── status
 ├── input_url
 ├── canonical_url_hash
 ├── final_url
 ├── risk_score
 ├── risk_level
+├── confidence
 ├── summary
 ├── created_at
 ├── started_at
@@ -639,65 +653,94 @@ AnalysisJob
 └── report_version
 ```
 
-Full URLs may contain sensitive query parameters or tokens. Where possible:
-
-- Store canonical URL hashes for deduplication
-- Avoid unnecessary logging of full URLs
-- Apply short retention periods
-- Consider redacting query strings in long-lived telemetry
-
-### 9.2 Evidence and indicators
+Recommended implementation keys:
 
 ```text
-AnalysisIndicator
-├── analysis_id
-├── code
-├── category
-├── severity
-├── confidence
-├── message
-└── technical_details
+analysis:{id}:report       JSON report/state, short TTL
+analysis:{id}:screenshot   capped PNG/JPEG bytes, short TTL
+analysis:{id}:lock         optional worker ownership/heartbeat lock
+url:{canonical_hash}:job   optional short-lived deduplication key
 ```
 
-### 9.3 Redirect records
+These records are operational analysis state, not a user database.
+
+### 9.2 Evidence representation
+
+Evidence can remain embedded inside the report JSON because reports are small and temporary:
 
 ```text
-RedirectRecord
-├── analysis_id
-├── sequence
-├── url
-├── status_code
-└── response_time_ms
+report
+├── redirects[]
+├── indicators[]
+├── threat_intel
+├── tls
+└── page
 ```
 
-### 9.4 Artifacts
+There is no need for relational tables in the MVP. Structured report schemas are still validated before being returned to clients.
 
-Screenshot data should be stored separately from primary metadata.
+### 9.3 Screenshot artifacts
 
-MVP options:
+For the simple MVP, screenshots may be stored as size-capped binary values in Redis with short TTLs and served through the API. This avoids introducing object storage or a database solely for temporary report previews.
 
-- Local ephemeral filesystem for single-node development
-- Redis or object storage only if operationally appropriate
+Constraints:
 
-Production preference:
+- screenshots must be compressed and size-capped
+- TTL must be short
+- Redis memory usage must be monitored
+- screenshots remain inaccessible after expiry
+- downloaded files and raw HTML are never stored as client-accessible artifacts
 
-- S3-compatible object storage or equivalent
-- Signed, short-lived access URLs or API-mediated retrieval
-- lifecycle expiration rules
+If screenshot volume or retention requirements grow, object storage can be introduced later as a deliberate architecture change.
+
+### 9.4 Mobile local storage
+
+The mobile app intentionally supports useful local persistence while remaining privacy-preserving. Local persistence is user-controlled and must not synchronize to the backend.
+
+Recommended local data split:
+
+```text
+Application-private storage
+├── SQLite database
+│   ├── scan history entries
+│   ├── local report summaries/metadata
+│   └── artifact metadata and file references
+├── screenshot/artifact files
+│   └── compressed report screenshots or thumbnails
+└── temporary cache
+    └── incomplete downloads/transient API data
+```
+
+Use SQLite/`sqflite` for structured scan history and report metadata. Store screenshots as ordinary files in application-private storage rather than as large SQLite blobs; the database should store their paths, sizes, timestamps, and ownership relationships. This makes deletion, storage measurement, and backup behavior easier to reason about.
+
+Required mobile storage behavior:
+
+- scan entries can be deleted individually
+- report artifacts can be cleared independently of basic history
+- all scan/report content can be deleted from a dedicated Data & Storage screen; resetting app preferences should be a separate clearly labeled action
+- deleting a history/report entry also removes associated artifact files
+- storage usage is calculated across both SQLite data and artifact files
+- bulk deletion should consider SQLite `VACUUM`/incremental vacuum behavior so reclaimed space is actually visible to the user
+- platform backup behavior for the database/artifact directories must be explicit; sensitive local history should be excluded from cloud backups where the platform permits
+- configurable retention and storage-cap policies can delete oldest nonessential data automatically
+- a session-only mode remains available for users who do not want persistent local history
+
+SQLite deletion is an application-level deletion mechanism, not a forensic guarantee. If stronger deletion semantics are needed, database vacuuming and platform-specific secure-storage behavior must be considered separately.
 
 ### 9.5 Retention
 
-Recommended MVP defaults:
+Recommended simple-product defaults:
 
 | Data type | Retention |
 |---|---|
-| Analysis metadata | 24 hours or less |
-| Screenshots | 30 minutes to 24 hours |
-| Full target URLs in logs | Avoid whenever possible |
-| Abuse/security events | Limited operational retention with minimization |
-| Local mobile scan history | Controlled by user, stored locally |
+| Active/complete analysis job state | minutes, generally no more than 30–60 minutes |
+| Screenshots | minutes, generally no more than 30–60 minutes |
+| Browser profiles/workspaces | deleted immediately after each job |
+| Downloaded files | deleted immediately after each job |
+| Backend user accounts/history | not implemented |
+| Local mobile scan history/report copies | local-only SQLite/files, user-controlled retention and deletion |
 
-Exact retention should be documented in the privacy policy.
+Exact TTLs should be documented in the privacy policy and enforced through key expiration and cleanup logic.
 
 ---
 
@@ -786,7 +829,7 @@ Potential controls:
 - Play Integrity on Android
 - App Attest on iOS
 - short-lived signed challenge tokens
-- optional user accounts if history synchronization is introduced
+- no user accounts or history synchronization in the target product
 - reputation-based rate limiting
 
 ---
@@ -800,10 +843,10 @@ docker-compose
 ├── api
 ├── redis
 ├── worker
-└── optional local object storage
+└── optional egress proxy/mock target services
 ```
 
-The worker may run browser containers in a controlled local setup, but production-grade isolation is difficult to reproduce exactly on every development machine.
+No PostgreSQL, object storage, account database, or cloud-synchronization service is required for the simple MVP.
 
 ### 13.2 MVP production
 
@@ -812,23 +855,24 @@ HTTPS load balancer / reverse proxy
               ↓
         FastAPI service
               ↓
-     Redis/queue + metadata store
+       Redis/queue + ephemeral job state
               ↓
-       sandbox workers
+        sandbox workers
               ↓
-         egress proxy
+          egress proxy
               ↓
-           Internet
+            Internet
 ```
+
+Redis is used as the queue broker and short-lived job/result store. This is acceptable because analysis data is temporary by design. Redis persistence/backups are not part of the product data model and should not be used to create long-term scan history.
 
 ### 13.3 Higher-assurance production
 
 ```text
 Control plane infrastructure
 ├── API nodes
-├── metadata database
-├── object storage
-└── queue
+├── Redis/queue with short-lived analysis state
+└── minimal operational telemetry
 
 Separate sandbox infrastructure
 ├── isolated worker nodes or microVM hosts
@@ -838,7 +882,7 @@ Separate sandbox infrastructure
 └── aggressive instance replacement/patching
 ```
 
-The separation can be logical at first and physical/organizational later.
+If future product requirements ever demand durable reports, sharing, or synchronized history, that would be a significant privacy and architecture change requiring a new decision record rather than an incidental extension.
 
 ---
 
@@ -960,8 +1004,8 @@ Alert on:
 ## 18. Open architecture decisions
 
 1. Should the first production worker use ordinary Docker, gVisor, or a microVM runtime?
-2. Should metadata persistence use Redis-only TTL storage for the MVP or PostgreSQL from the beginning?
-3. Should screenshots be served directly through the API or through short-lived object-storage URLs?
+2. What exact TTLs should apply to analysis reports and screenshots in Redis?
+3. At what scale, if any, would object storage become preferable to size-capped Redis screenshot storage?
 4. Which egress proxy design best fits the deployment target?
 5. Should the service accept only URLs classified client-side, or should it also accept full QR payload text for server-assisted classification?
 6. Should high-risk analyses preserve additional evidence for abuse investigation, and if so under what retention policy?

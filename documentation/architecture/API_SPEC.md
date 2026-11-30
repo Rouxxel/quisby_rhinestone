@@ -343,7 +343,7 @@ GET /api/v1/health
 {
   "status": "ok",
   "queue": "available",
-  "metadataStore": "available",
+  "ephemeralStateStore": "available",
   "artifactStore": "available",
   "version": "1.0.0"
 }
@@ -418,6 +418,10 @@ Recommended mobile behavior:
 6. Treat app-backgrounding safely; do not assume continuous polling.
 
 The server remains responsible for actual job timeout enforcement.
+
+### 6.1 Client-side retention after backend expiration
+
+`expiresAt` describes backend availability only. A mobile client may retain a user-controlled local report copy or screenshot after backend expiration according to the app's local persistence settings. Such a copy must be represented as historical evidence captured at analysis time, not as a live or continuously validated assessment. Local copies remain governed by the mobile Data & Storage deletion/retention controls.
 
 ---
 

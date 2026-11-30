@@ -89,6 +89,8 @@ Provide a useful offline-capable scanner that never acts automatically on QR con
 - payload parser/classifier
 - result screen for each major payload type
 - local URL heuristic observations
+- initial local-only SQLite scan-history data layer
+- Data & Storage screen foundation with basic usage/deletion visibility
 - explicit user actions for copy/open externally
 - no automatic invocation of any scanned content
 
@@ -124,6 +126,8 @@ Provide a useful offline-capable scanner that never acts automatically on QR con
 - User can scan and understand common QR payload types without connectivity.
 - No scanned payload can trigger an external action without deliberate user input.
 - Scanner is usable on at least one physical Android device and one physical iOS device.
+- Local history writes are local-only and covered by database tests.
+- Users can see basic local storage usage and delete stored scan data.
 
 ---
 
@@ -143,7 +147,7 @@ Implement a reliable API that accepts URL analysis requests and manages asynchro
 - initial network-policy validation
 - job model and state transitions
 - queue producer
-- metadata persistence
+- ephemeral job/result state with short TTLs
 - structured error responses
 - rate limiting and request-size limits
 
@@ -151,7 +155,7 @@ Implement a reliable API that accepts URL analysis requests and manages asynchro
 
 - Repaired dependency file encoding
 - environment-driven configuration
-- Docker Compose services for API, Redis/queue, and database if selected
+- Docker Compose services for API, Redis/queue, and worker infrastructure; no persistent database service
 - initial CI backend checks
 
 ### Security requirements
@@ -250,6 +254,8 @@ Complete the core user journey from scan to remote report.
 - progress screen
 - report screen
 - screenshot rendering
+- local report-copy persistence after backend retrieval
+- local screenshot/artifact caching within configured limits
 - redirect/final-destination display
 - risk explanation display
 - external-open confirmation flows
@@ -272,7 +278,7 @@ Complete the core user journey from scan to remote report.
 
 ### Definition of done
 
-- User can scan a URL, request analysis, wait for completion, and understand the resulting report.
+- User can scan a URL, request analysis, wait for completion, understand the resulting report, and revisit the locally retained report copy after backend expiration.
 - No active target content executes on the mobile device.
 - User can still choose to open externally only after explicit warnings.
 
@@ -363,7 +369,11 @@ Prepare the product for a controlled beta with real users.
 
 ### Mobile deliverables
 
-- local history controls or explicit no-history mode
+- dedicated Data & Storage screen showing total and category-level local storage usage
+- local-only SQLite scan history and report persistence controls
+- individual-entry, category-level, all-scan/report-content deletion, and app-reset flows
+- local retention and storage-cap settings
+- optional session-only mode
 - accessibility audit
 - error-copy refinement
 - onboarding/educational copy
@@ -404,7 +414,7 @@ Improve isolation and operational maturity for broader production use.
 
 - gVisor, Kata Containers, Firecracker, or dedicated sandbox nodes
 - separate control-plane and sandbox-plane infrastructure
-- object-storage lifecycle automation
+- ephemeral artifact lifecycle automation and Redis memory controls
 - stronger abuse/attestation controls
 - more robust scaling
 - regular browser/image patching automation
@@ -442,18 +452,19 @@ If implementation begins immediately, use this order:
 2. Implement local QR payload classifier and tests.
 3. Implement scanner screen and platform permissions.
 4. Implement type-specific result screens.
-5. Implement backend URL validation and analysis-job API.
-6. Implement basic worker using controlled local test pages.
-7. Implement SSRF regression tests before opening worker to arbitrary URLs.
-8. Implement mobile report integration.
-9. Add artifact retention and logging minimization.
-10. Only then evaluate limited real-user testing.
+5. Implement SQLite history persistence and the Data & Storage screen foundations.
+6. Implement backend URL validation and analysis-job API.
+7. Implement basic worker using controlled local test pages.
+8. Implement SSRF regression tests before opening worker to arbitrary URLs.
+9. Implement mobile report integration and local report persistence.
+10. Add backend artifact expiration and local retention/deletion enforcement.
+11. Only then evaluate limited real-user testing.
 
 ---
 
 ## 14. Explicit deferrals
 
-The following should not block the first useful release:
+The following are outside the simple target product and should not block the first useful release:
 
 - user accounts
 - cloud synchronization
@@ -475,7 +486,7 @@ The roadmap should be updated when:
 - a milestone reveals architectural infeasibility
 - a dependency becomes unsuitable
 - product scope expands
-- privacy/retention commitments change
+- local persistence, retention, or deletion commitments change
 - deployment constraints become clearer
 
 Security milestones should not be skipped merely to accelerate feature delivery.

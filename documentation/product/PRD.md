@@ -139,6 +139,8 @@ If analysis cannot complete, the app should show uncertainty and avoid presentin
 - As a user, I want to copy the decoded content or open a URL externally only after explicitly choosing to do so.
 - As a user, I want warnings before opening high-risk destinations externally.
 - As a user, I want control over whether scan history is stored on my device.
+- As a user, I want to see how much local storage the app is using so that persistence does not become invisible or surprising.
+- As a user, I want to delete individual entries, categories of stored data, or all scan/report content without contacting a server.
 
 ---
 
@@ -331,14 +333,28 @@ Priority:
 | P1 | Redact secrets such as Wi-Fi passwords by default, with a deliberate reveal action. |
 | P1 | Warn when a contact, event, or configuration payload contains unexpected embedded URLs. |
 
-### 7.9 History and privacy controls
+### 7.9 Local persistence, history, and privacy controls
+
+Local persistence is a product feature, but it must remain local-only and user-controlled. It must never become server-side scan history or cloud synchronization.
 
 | Priority | Requirement |
 |---|---|
-| P1 | Keep scan history local by default. |
-| P1 | Allow the user to disable history. |
-| P1 | Allow individual and bulk deletion of history entries. |
-| P2 | Optionally synchronize reports only if the user explicitly opts in. |
+| P0 | Do not create user accounts or server-side scan history. |
+| P0 | Keep all scan history, locally persisted report copies, and screenshot caches strictly on-device. |
+| P0 | Provide a dedicated **Data & Storage** screen showing total local storage consumed by the app. |
+| P0 | Break local storage usage down by category, at minimum scan history/report metadata, cached screenshots/artifacts, application cache, and database overhead where measurable. |
+| P0 | Allow the user to delete individual scan-history entries. |
+| P0 | Allow the user to clear cached screenshots/artifacts, clear scan history, and delete all scan/report content. |
+| P1 | Provide a separate, clearly confirmed reset action for application preferences. |
+| P1 | Store scan history in on-device SQLite using `sqflite`. |
+| P1 | Persist useful report metadata locally so a user can revisit prior outcomes after the backend copy expires. |
+| P1 | Store screenshot files outside SQLite in application-private storage, with SQLite retaining their metadata and file paths. |
+| P1 | Provide retention settings such as 7 days, 30 days, 90 days, or keep until manually deleted. |
+| P1 | Provide a configurable local storage cap; when reached, delete oldest cached screenshots first, then older nonessential cached report data. |
+| P1 | Allow the user to disable history or switch into a session-only mode. |
+| P2 | Provide optional export of non-sensitive history data after explicit user confirmation. |
+
+Recommended initial default: enable local persistence for basic scan-history entries and report summaries, retain them for 30 days, and cache screenshots/artifacts up to an initial 50 MB cap. Users can change retention, disable persistence, or delete data at any time. The first-run/settings copy must make this behavior visible rather than hiding it.
 
 ---
 
@@ -360,8 +376,9 @@ Priority:
 
 - Only submit the URL required for analysis.
 - Do not scan or upload contacts, photos, precise location, device identifiers, or unrelated user data.
-- Publish a clear data-retention policy.
-- Automatically expire analysis artifacts.
+- Publish a clear data-retention policy that separately explains local on-device retention and temporary backend retention.
+- Automatically expire backend analysis artifacts.
+- Make local persistence visible and deletable through the Data & Storage screen.
 - Avoid storing full URLs longer than necessary when they may contain sensitive tokens.
 - Do not use scan contents for advertising.
 - Provide a privacy-friendly mode that uses local classification only.
@@ -498,7 +515,7 @@ The first version should not attempt to:
 - Bypass authentication or access private systems
 - Become a proxy/VPN for normal browsing
 - Automatically block or report content to third parties without user consent
-- Store a permanent public database of user-submitted URLs
+- Create user accounts, server-side scan history, cloud synchronization, or a durable database of user-submitted URLs
 
 Active exploitation or intrusive vulnerability scanning is explicitly out of scope.
 
@@ -514,6 +531,8 @@ Active exploitation or intrusive vulnerability scanning is explicitly out of sco
 - No automatic actions
 - Local URL heuristics
 - Basic privacy controls
+- Local-only SQLite scan-history foundation
+- Data & Storage screen foundation
 - Android and iOS permission handling
 
 This phase is useful even without the backend.
@@ -525,6 +544,7 @@ This phase is useful even without the backend.
 - Disposable headless-browser worker
 - Redirect, TLS, screenshot, and basic behavior capture
 - Risk report UI
+- Local report-copy and screenshot/artifact persistence controls
 - Strict resource limits and initial SSRF controls
 
 ### Phase 3 — Reputation and hardening
@@ -533,15 +553,14 @@ This phase is useful even without the backend.
 - Improved risk scoring
 - Egress proxy and stronger network controls
 - Better abuse protection
-- Report caching and expiration
-- Local scan history controls
+- Backend report caching and expiration
+- Local retention/storage-cap refinement and session-only mode
 
 ### Phase 4 — Advanced assurance
 
 - gVisor, Kata Containers, Firecracker, or equivalent stronger isolation
 - Passive technology/vulnerability indicators
-- Researcher-oriented report details
-- Optional organization/policy controls
+- Optional researcher-oriented report details only if they do not compromise product simplicity
 
 ---
 
@@ -571,8 +590,8 @@ iOS and Android camera behavior, permissions, external-open flows, and backgroun
 
 ## 15. Open product questions
 
-1. Should scan history be enabled by default or strictly opt-in?
-2. Should screenshots be retained long enough for users to reopen reports, or expire immediately after display?
+1. Are 30-day retention and a 50 MB screenshot/artifact cap the right launch defaults after usability testing?
+2. Should first launch include a brief local-persistence notice, or is persistent settings visibility sufficient?
 3. Should high-risk links be openable externally at all, or only copyable after warning?
 4. What categories of content should the service refuse to analyze?
 5. Should the app include a local-only privacy mode as a prominent feature?

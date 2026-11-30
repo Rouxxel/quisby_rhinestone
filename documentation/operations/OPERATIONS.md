@@ -51,12 +51,12 @@ Components to monitor:
 
 - reverse proxy
 - API service
-- PostgreSQL/metadata store
+- ephemeral Redis job/report state
 - Redis/queue
 - analysis workers
 - browser processes
 - egress proxy
-- object/artifact storage
+- temporary screenshot artifact storage in Redis
 - cleanup/retention jobs
 - threat-intelligence providers
 
@@ -120,10 +120,10 @@ A sudden change in these metrics may indicate abuse, an infrastructure problem, 
 ### 4.6 Storage metrics
 
 - artifact count and size
-- object-store errors
+- ephemeral artifact write/read errors
 - expiration/deletion success count
 - expired-but-still-present artifact count
-- database size growth
+- Redis memory/key growth
 - Redis memory usage
 
 ---
@@ -169,9 +169,9 @@ Recommended initial alerts:
 | SSRF probing spike | repeated prohibited-destination attempts |
 | egress anomaly | bytes/job or total volume above baseline |
 | cleanup failure | expired artifacts not being deleted |
-| object-storage failure | screenshot writes/reads failing |
+| ephemeral artifact failure | screenshot writes/reads failing |
 | threat-intel outage | provider consistently unavailable |
-| database/Redis degradation | connection or latency failures |
+| Redis degradation | connection, memory, or latency failures |
 
 Alert thresholds should start conservative and be tuned using observed baselines.
 
@@ -191,8 +191,8 @@ Alert thresholds should start conservative and be tuned using observed baselines
 - review dependency/security advisories
 - review abuse patterns
 - inspect unusual unknown/high-risk analysis shifts
-- verify backup/retention behavior if backups exist
-- review disk/object-storage growth
+- verify Redis persistence/configuration does not create unintended scan retention
+- review Redis memory growth and temporary artifact volume
 
 ### 7.3 Monthly or release-based
 
@@ -326,7 +326,7 @@ Potential incident indicators include:
 - artifact access anomalies
 - secrets appearing in logs
 - retention cleanup disabled or failing silently
-- unexpected public exposure of Redis/PostgreSQL/object storage
+- unexpected public exposure of Redis or report/artifact access paths
 
 These should trigger incident-response review rather than being treated as ordinary noise.
 
@@ -342,9 +342,7 @@ Before production, create short runbooks for:
 - SSRF probing spike
 - egress proxy failure
 - artifact cleanup failure
-- object-storage outage
 - Redis outage
-- PostgreSQL outage
 - threat-intel outage
 - suspected sandbox compromise
 - sensitive-data exposure

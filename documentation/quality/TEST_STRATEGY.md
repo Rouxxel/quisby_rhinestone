@@ -97,6 +97,7 @@ Test that result screens:
 - require additional confirmation for high-risk external opens
 - handle offline mode accurately
 - display unknown/failed analysis states correctly
+- expose local-history and deletion controls with accurate confirmation copy
 
 ### 4.3 Scanner behavior tests
 
@@ -122,7 +123,43 @@ Using mocked HTTP responses:
 - timeout behavior
 - malformed server response handling
 
-### 4.5 Real-device testing
+### 4.5 Local persistence and storage-management tests
+
+SQLite/repository tests must cover:
+
+- scan-entry insertion and retrieval
+- schema migrations across database versions
+- redaction of sensitive non-URL payload fields
+- local report-copy insertion and association with scan entries
+- artifact metadata insertion and file-path validation
+- foreign-key cascading behavior
+- duplicate scans and repeated analyses
+- ordering/pagination of history entries
+- retention cleanup by age
+- screenshot/artifact storage-cap eviction
+- session-only mode writes nothing to persistent history
+- platform backup exclusion/inclusion configuration is present for scan database and artifact directories
+
+Data & Storage screen tests must cover:
+
+- total storage usage calculation
+- category-level usage for database/report metadata, screenshots/artifacts, and temporary cache
+- usage recalculation after deletion
+- individual scan-entry deletion
+- clear screenshots/artifacts action
+- clear scan history action
+- clear temporary cache action
+- delete-all-scan-and-report-content action
+- separate app-preferences reset action
+- behavior when artifact files are missing or orphaned
+- behavior when SQLite is unavailable/corrupted
+- database-file size behavior after bulk deletion and vacuum/incremental-vacuum processing
+- confirmation copy accurately describes irreversible deletion
+
+File-system tests must verify that deletion removes both database rows and associated application-private files, and that cleanup never escapes application-owned directories.
+
+### 4.6 Real-device testing
+
 
 Required before release:
 
@@ -258,7 +295,9 @@ Test rejection or safe handling for:
 - expired screenshots become inaccessible
 - cleanup task deletes artifacts
 - browser workspace deletion occurs after success and failure
-- local mobile history deletion works completely
+- local mobile history deletion removes rows, report copies, and artifact files
+- Data & Storage usage is recalculated correctly after deletion
+- local retention and storage-cap cleanup execute as configured
 
 ### 7.3 UI privacy tests
 
@@ -266,6 +305,7 @@ Test rejection or safe handling for:
 - deliberate reveal action works
 - copy actions warn for sensitive content where appropriate
 - remote-analysis disclosure is visible before submission
+- Data & Storage controls are understandable and accurately labeled
 
 ---
 

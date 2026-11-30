@@ -30,14 +30,16 @@ The technology choices should optimize for:
 | Mobile navigation | `go_router` |
 | Mobile state management | `flutter_riverpod` |
 | Mobile HTTP client | `http` initially |
+| Mobile structured persistence | `sqflite`/SQLite |
+| Mobile file locations | `path_provider` plus Dart file APIs |
 | Backend API | Python 3.12+, FastAPI, Pydantic v2 |
 | API server | Uvicorn behind a production reverse proxy |
 | Queue | Redis-backed Dramatiq for MVP |
 | Browser automation | Playwright for Python with Chromium |
 | Sandbox isolation MVP | Separate Dockerized browser worker |
 | Stronger isolation path | gVisor, Kata Containers, or Firecracker |
-| Metadata storage MVP | PostgreSQL preferred; Redis TTL-only acceptable only for a very small prototype |
-| Artifact storage MVP | Local ephemeral filesystem in development; S3-compatible object storage in production |
+| Ephemeral job/result state | Redis TTL keys; no durable backend database |
+| Artifact storage MVP | Size-capped screenshot bytes in Redis with short TTLs; no object storage required initially |
 | Threat intelligence | URLhaus first; Google Safe Browsing or other providers as optional additions |
 | Reverse proxy | Caddy or nginx with TLS termination/security headers |
 | Container orchestration MVP | Docker Compose |
@@ -129,7 +131,7 @@ Rationale:
 - Fewer dependencies and less complexity than a large networking abstraction
 - Timeouts and errors can be wrapped in a dedicated API-client class
 
-Consider `dio` later if the application needs advanced interceptors, upload progress, sophisticated retry behavior, or centralized request instrumentation.
+Consider `dio` later if the application needs advanced interceptors, upload progress, sophisticated retry behavior, or centralized request instrumentation. Encrypted SQLite/platform-backed local storage can be evaluated later for higher-risk users, but should not be added before key-management and recovery implications are understood.
 
 ### 3.7 Serialization
 
@@ -148,14 +150,17 @@ Consider `freezed` and `json_serializable` later if models become more numerous 
 **Recommendation:**
 
 - `shared_preferences` for settings and simple privacy preferences
-- `sqflite` if local scan history becomes substantial
-- No cloud synchronization in the MVP
+- `sqflite`/SQLite for scan history, local report metadata, deletion state, and artifact metadata
+- `path_provider` for application-private database, screenshot, and cache directories
+- screenshots/report artifacts as files rather than large SQLite blobs
+- no cloud synchronization or server-side scan history
 
 Rationale:
 
-- Keeps user data on-device by default
-- Avoids unnecessary account infrastructure
-- Matches the privacy-first product direction
+- Keeps user data on-device
+- Avoids account infrastructure
+- Makes storage usage measurable and deletable
+- SQLite provides mature querying, migrations, transactions, and indexing without introducing a backend database
 
 ### 3.9 Opening external content
 
@@ -237,7 +242,7 @@ Additional required controls:
 
 Configuration should include:
 
-- database/Redis connection details
+- Redis connection details
 - queue names
 - worker concurrency
 - analysis timeouts
@@ -389,42 +394,58 @@ Application-level URL validation remains necessary but is not sufficient on its 
 
 ## 7. Storage stack
 
-### 7.1 Metadata storage
+### 7.1 Backend persistence posture
 
-**Recommendation:** PostgreSQL for any version beyond a trivial prototype.
+**Recommendation:** no durable backend database for the target product.
 
-Rationale:
+The desired product behaves more like a simple built-in QR scanner than an account-based cloud service. It does not need user accounts, cloud scan history, or permanent reports. Backend state should exist only long enough to coordinate active analyses and return temporary reports.
 
-- durable job metadata
-- relational structure fits reports, redirects, indicators, and artifact references
-- supports retention cleanup and auditing
-- operationally well understood
+### 7.2 Ephemeral job and result state
 
-A Redis-only TTL design can be acceptable for a very small proof of concept, but it is weaker for auditing, debugging, schema evolution, and report retention.
-
-### 7.2 Redis
+**Recommendation:** Redis TTL keys for queue state, job status, report JSON, deduplication keys, and short-lived screenshot artifacts.
 
 Redis can be used for:
 
 - queue broker state
-- short-lived negative/positive cache entries
-- lightweight job-status acceleration
-- deduplication keys
+- analysis job status/results while active
+- canonical URL deduplication keys
+- short-lived threat-intelligence cache entries
+- rate-limit/backpressure state
+- size-capped screenshot bytes with aggressive TTLs
 
-Redis should not be the only source of important report data unless explicit persistence and retention semantics are designed.
+Redis should not become a long-term scan-history database. Persistence and backups should not be used to retain user scan data beyond the documented temporary analysis window.
 
-### 7.3 Artifact storage
+### 7.3 Mobile local storage
 
-**Development:** local temporary filesystem with aggressive cleanup.  
-**Production:** S3-compatible object storage or equivalent.
+**Recommendation:**
+
+- `shared_preferences` for settings and simple privacy preferences
+- `sqflite`/SQLite for structured scan history and report metadata
+- `path_provider` for private file locations and storage measurement
+- screenshot/report artifacts as application-private files referenced by SQLite
+- no cloud synchronization
+
+The app should also support a session-only mode in which scan results are not added to persistent local history. The dedicated Data & Storage screen is part of the storage design rather than an optional operational extra.
+
+### 7.4 Artifact storage
+
+**Recommendation for MVP:** size-capped screenshots in Redis with short TTLs, served through the API.
 
 Rationale:
 
-- screenshots are binary artifacts and should not live in relational rows
-- lifecycle expiration is easier in object storage
-- access can be mediated through the API or short-lived signed URLs
+- avoids introducing object storage solely for temporary report previews
+- keeps the architecture simple
+- aligns with short retention goals
+- avoids storing binary report data in a durable database
 
-Artifact names should be random and non-user-controlled.
+Constraints:
+
+- screenshots must be compressed and size-capped
+- Redis memory must be monitored
+- artifact keys must expire automatically
+- raw target downloads, HTML, JavaScript, and browser state must never be exposed as artifacts
+
+If future requirements demand longer retention, report sharing, or high screenshot volume, S3-compatible object storage can be introduced later as a deliberate architecture change.
 
 ---
 
@@ -485,7 +506,7 @@ GET  /api/v1/analyses/{analysisId}/screenshot
 GET  /api/v1/health
 ```
 
-Use JSON for metadata and a separate endpoint or object-storage URL for screenshot binary data.
+Use JSON for metadata and a separate API endpoint for temporary screenshot binary data. Object-storage URLs are not part of the simple baseline.
 
 API responses should include a report schema version or otherwise evolve compatibly so older mobile clients do not break when fields are added.
 
@@ -501,9 +522,7 @@ Services:
 
 - `api`
 - `redis`
-- `postgres` when persistent metadata is introduced
 - `worker`
-- optional object-storage emulator
 - optional egress proxy
 
 Compose is appropriate for local development and small demonstrations, not necessarily for high-assurance production isolation.
@@ -517,10 +536,10 @@ A simple production deployment can use:
 - reverse proxy with HTTPS
 - API container
 - worker container(s)
-- PostgreSQL and Redis
+- Redis for queue and ephemeral job state
 - separate network restrictions for worker egress
 
-For stronger security, workers should ideally be on separate infrastructure from the API/database.
+For stronger security, workers should ideally be on separate infrastructure from the API and Redis/queue services.
 
 ### 10.3 When not to use Kubernetes
 
@@ -673,7 +692,6 @@ The exact versions should be pinned during implementation after compatibility ch
 | Queue | `dramatiq[redis]` |
 | Redis client | `redis` |
 | Browser automation | `playwright` |
-| PostgreSQL access | `sqlalchemy` or `asyncpg`/SQLAlchemy async layer |
 | HTTP client for controlled service calls | `httpx` |
 | Rate limiting | `slowapi` or reverse-proxy/application controls |
 | Testing | `pytest`, `pytest-asyncio` |
@@ -696,7 +714,8 @@ Exact versions should be selected and pinned during implementation.
 | State management | `flutter_riverpod` |
 | HTTP | `http` initially |
 | Settings | `shared_preferences` |
-| Local history if needed | `sqflite` |
+| Local history/report metadata | `sqflite` |
+| Private storage locations | `path_provider` |
 | URL launching | `url_launcher` |
 | Image selection for gallery scanning later | `image_picker` |
 | Icons/UI | Built-in Material icons/components initially |
@@ -712,7 +731,8 @@ The stack should support a privacy-first implementation:
 - no advertising SDKs
 - no behavioral analytics by default
 - no persistent user identity requirement for basic scanning
-- local scan history only
+- local scan history/report persistence only
+- visible local storage usage and deletion controls
 - short backend artifact retention
 - careful third-party threat-intel lookup design
 - minimal device metadata
@@ -732,8 +752,8 @@ If crash reporting or analytics are later introduced, scan contents and URLs mus
 | Kubernetes | Unnecessary operational complexity initially |
 | Full malware-analysis sandbox | Too complex and outside first product scope |
 | Active vulnerability scanner | Scope, legal, and safety concerns |
-| User accounts | Not necessary for core scanning/reporting |
-| Cloud synchronization | Privacy and implementation complexity |
+| User accounts | Outside the desired simple product scope |
+| Cloud synchronization | Contradicts the local-only privacy model |
 | WebSockets/SSE | Polling is sufficient initially |
 | Blockchain/web3 integrations | Not relevant to the product goal |
 
@@ -774,6 +794,8 @@ Mobile
   flutter_riverpod
   http
   shared_preferences
+  sqflite
+  path_provider
 
 Backend API
   Python 3.12+
@@ -789,9 +811,10 @@ Queue/worker
   Chromium
 
 Storage
-  PostgreSQL for job/report metadata
-  S3-compatible object storage for production screenshots
-  local ephemeral artifact storage in development
+  Redis TTL keys for ephemeral job/report state
+  size-capped screenshots in Redis with short TTLs
+  local-only SQLite/sqflite on mobile
+  application-private screenshot/artifact files on mobile
 
 Isolation
   separate worker container for MVP

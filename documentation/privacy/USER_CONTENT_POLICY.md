@@ -46,8 +46,8 @@ Content intentionally shared beyond the private user flow. The initial product s
 
 The initial product is private-by-default:
 
-- scan history is local-only unless a future feature explicitly changes this
-- analysis reports are temporary
+- scan history and local report copies are local-only unless a future feature explicitly changes this
+- backend analysis reports are temporary
 - reports are not publicly indexed
 - screenshots are not public assets
 - users do not publish content through the service
@@ -135,7 +135,7 @@ User-generated or user-derived content should follow the privacy design:
 
 - browser state and downloads deleted after jobs
 - screenshots/reports temporary
-- scan history local and user-controlled
+- scan history/report copies local, visible in storage accounting, and user-controlled
 - logs minimized
 - feedback retained only as long as necessary if implemented
 
@@ -181,7 +181,8 @@ Users should understand:
 - what artifacts are generated
 - how long artifacts persist
 - whether reports can be shared
-- how to delete local history
+- how much local storage the app uses
+- how to delete local history, cached artifacts, or all local data
 
 The user interface should avoid implying that scanning or reporting is anonymous in an absolute sense.
 
@@ -207,7 +208,8 @@ This policy must be revised before adding:
 
 - [ ] No public report indexing exists.
 - [ ] Reports/screenshots expire.
-- [ ] Scan history is local and user-controlled.
+- [ ] Scan history/report copies are local and user-controlled.
+- [ ] Data & Storage deletion controls are accurate and complete.
 - [ ] Analysis IDs are random and unguessable.
 - [ ] No user-content advertising or profiling exists.
 - [ ] No feedback mechanism sends hidden additional data.

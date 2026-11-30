@@ -36,7 +36,14 @@ Requirements are grouped by severity:
 ### Important
 
 - [ ] User can disable or clear local scan history.
-- [ ] Production builds do not log full sensitive payloads.
+- [ ] Data & Storage screen accurately exposes local storage usage by category.
+- [ ] Individual deletion removes associated SQLite rows and artifact files.
+- [ ] “Delete all scan/report data” clears scan history, local report copies, screenshots/artifacts, and related temporary cache.
+- [ ] Resetting application preferences is separate from deleting scan/report content and requires clear confirmation.
+- [ ] Local retention/storage-cap cleanup cannot delete data outside application-owned storage.
+- [ ] Android/iOS cloud-backup inclusion or exclusion for scan history and artifacts is explicitly configured.
+- [ ] Bulk deletion accounts for SQLite vacuuming or otherwise accurately reports database file size.
+- [ ] Production builds do not log full sensitive payloads or local database contents.
 - [ ] API responses are validated defensively before display.
 - [ ] Screenshots are rendered as images only, never as markup or active content.
 - [ ] App backgrounding/interruption does not cause repeated unintended submissions.
@@ -45,6 +52,7 @@ Requirements are grouped by severity:
 
 - [ ] Platform attestation such as Play Integrity/App Attest is evaluated for abuse reduction.
 - [ ] Certificate/public-key pinning is evaluated carefully with operational recovery plans.
+- [ ] Encrypted local history/storage is evaluated for higher-risk users, with key-management complexity explicitly considered.
 
 ---
 
@@ -122,7 +130,7 @@ Requirements are grouped by severity:
 - [ ] memory, CPU, process-count, and response-byte limits exist.
 - [ ] downloaded files remain inside the sandbox.
 - [ ] downloads are never exposed through the client API.
-- [ ] workers do not possess unrelated database, cloud, or signing credentials.
+- [ ] workers do not possess unrelated persistent-data, cloud, or signing credentials.
 - [ ] no sensitive host directories are mounted into browser/worker containers.
 
 ### Important
@@ -177,6 +185,8 @@ Requirements are grouped by severity:
 
 - [ ] production access to artifacts is role-restricted and auditable.
 - [ ] local history can be disabled/cleared.
+- [ ] local storage usage is visible and deletion behavior is tested.
+- [ ] sensitive non-URL payloads are redacted or omitted from persistent local history according to settings.
 - [ ] threat-intelligence provider sharing is documented and minimized.
 - [ ] crash reporting, if added, strips scan contents and URLs.
 

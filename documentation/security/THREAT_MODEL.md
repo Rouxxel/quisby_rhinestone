@@ -60,7 +60,7 @@ The system should:
 - API availability
 - analysis infrastructure integrity
 - queue integrity
-- database and object-storage confidentiality
+- confidentiality of ephemeral Redis/queue state and temporary report artifacts
 - cloud account credentials
 - internal network boundaries
 - threat-intelligence API keys
@@ -248,7 +248,7 @@ Screenshots and reports are derived from hostile content. They are sanitized evi
 
 ### 6.6 Sensitive URL or payload exposure
 
-**Threat:** QR contents or URLs contain access tokens, invite links, health information, personal identifiers, or private resources. Exposure can occur through backend logs, analytics, threat-intel lookups, screenshots, or long retention.
+**Threat:** QR contents or URLs contain access tokens, invite links, health information, personal identifiers, or private resources. Exposure can occur through backend logs, analytics, threat-intel lookups, screenshots, long retention, device theft, unauthorized physical access, mobile malware, or backups of local application data.
 
 **Required mitigations:**
 
@@ -260,7 +260,12 @@ Screenshots and reports are derived from hostile content. They are sanitized evi
 - restrict internal access to artifacts.
 - evaluate threat-intelligence provider privacy implications.
 - no advertising or behavioral analytics.
-- local-only scan history by default.
+- scan history/report persistence remains local-only.
+- sensitive non-URL payload secrets are redacted or omitted from persistent local history.
+- users can inspect local storage usage and delete individual entries, cached artifacts, or all local data.
+- local retention and storage-cap controls are available.
+- SQLite/artifact deletion behavior is tested, while avoiding claims of forensic secure erasure.
+- Android/iOS backup inclusion/exclusion for sensitive local scan data is explicitly configured.
 
 **Priority:** Critical for privacy.
 
@@ -559,4 +564,5 @@ Before the first real-user deployment, all of the following must be true:
 - [ ] URLs are minimized or redacted in logs.
 - [ ] Report language avoids absolute safety claims.
 - [ ] SSRF regression tests exist and pass.
-- [ ] Data-retention behavior is implemented and documented.
+- [ ] Backend data-retention behavior is implemented and documented.
+- [ ] Local persistence, storage visibility, and deletion behavior are implemented and documented.

@@ -2,43 +2,54 @@
 
 ## Safe QR Scanner
 
-**Document status:** Initial logical data model  
-**Scope:** Analysis jobs, reports, indicators, redirects, artifacts, retention, mobile-side local data
+**Document status:** Revised for ephemeral backend state plus local-controlled mobile persistence  
+**Scope:** Temporary backend analysis jobs, reports, indicators, redirects, screenshot artifacts, and local-only mobile persistence
 
 ---
 
 ## 1. Purpose
 
-This document defines the target data model for Safe QR Scanner. It describes logical entities and relationships independent of a specific database implementation, while noting where relational storage or object storage is appropriate.
+This document defines the target data model for Safe QR Scanner under the simplified product direction:
+
+- no user accounts
+- no cloud scan history
+- no durable backend user database
+- no permanent server-side reports
+- backend data exists only while an analysis is active or temporarily retrievable
+- scan history and local report copies are stored only on the mobile device using SQLite/files
+- users can inspect local storage consumption and delete local data
 
 The model is designed around three principles:
 
-1. Analysis data is temporary and potentially sensitive.
-2. Reports must be explainable through structured evidence.
-3. Binary artifacts and active/downloaded content must be separated carefully.
+1. Backend analysis data is temporary operational state, not a user data store.
+2. Reports must be explainable through structured evidence while they exist.
+3. Sensitive artifacts and active/downloaded content must expire or be deleted quickly.
 
 ---
 
-## 2. High-level entity diagram
+## 2. High-level model
 
 ```text
-AnalysisJob
-├── many RedirectRecord
-├── many AnalysisIndicator
-├── many ThreatIntelMatch
+EphemeralAnalysisJob
+├── embedded RedirectRecord[]
+├── embedded AnalysisIndicator[]
+├── embedded ThreatIntelMatch[]
 ├── zero or one TlsSummary
 ├── zero or one PageSummary
-└── zero or one ReportArtifact
+└── zero or one temporary ScreenshotArtifact reference
 
-LocalScanHistoryEntry (mobile-only, optional)
-└── may reference a remote analysis ID/report summary
+LocalScanHistoryEntry (mobile-only SQLite)
+├── zero or one LocalAnalysisReportCopy
+└── zero or more LocalArtifact records/files
 ```
+
+There are no relational backend tables in the MVP model. Report data can be represented as validated JSON documents stored temporarily in Redis or an equivalent ephemeral store.
 
 ---
 
-## 3. AnalysisJob
+## 3. EphemeralAnalysisJob
 
-The central entity representing one URL analysis request.
+The central logical object representing one URL analysis request.
 
 ### Fields
 
@@ -47,7 +58,6 @@ The central entity representing one URL analysis request.
 | `id` | string/UUID/ULID | yes | Random, non-sequential public identifier |
 | `status` | enum | yes | `queued`, `running`, `completed`, `failed`, `expired`, `rejected` |
 | `input_url` | string | yes | URL submitted by client, treated as sensitive |
-| `canonical_url` | string | no | Canonical form used internally |
 | `canonical_url_hash` | string | yes | Hash used for deduplication/minimized lookup |
 | `final_url` | string/null | no | Final observed destination |
 | `risk_score` | integer/null | no | Numeric score, usually 0–100 |
@@ -60,176 +70,131 @@ The central entity representing one URL analysis request.
 | `created_at` | timestamp | yes | Job creation time |
 | `started_at` | timestamp/null | no | Worker start time |
 | `completed_at` | timestamp/null | no | Completion/failure time |
-| `expires_at` | timestamp | yes | Retention deadline |
-| `worker_id` | string/null | no | Operational worker identifier; should not be exposed publicly |
-| `egress_region` | string/null | no | Optional operational metadata if multiple egress locations exist |
+| `expires_at` | timestamp | yes | Expiration deadline |
 
 ### Privacy notes
 
-- `input_url`, `canonical_url`, and `final_url` may contain sensitive information.
+- `input_url` and `final_url` may contain sensitive query parameters or tokens.
+- full URLs should not be copied into logs or analytics merely because they exist in this model.
 - `canonical_url_hash` should be used for deduplication where possible.
-- Full URLs should not be copied into logs or analytics merely because they exist in this model.
 
 ---
 
-## 4. RedirectRecord
+## 4. Temporary Redis representation
 
-Represents one observed redirect or navigation hop.
+A simple implementation can store the job/report as one JSON value plus a separate binary screenshot value.
 
-### Fields
+Example keys:
+
+```text
+analysis:{id}:report       JSON report/state, short TTL
+analysis:{id}:screenshot   capped PNG/JPEG bytes, short TTL
+analysis:{id}:lock         optional worker ownership/heartbeat lock
+url:{canonical_hash}:job   optional deduplication key, short TTL
+```
+
+These keys are not a user database. They are transient coordination and report-delivery state.
+
+### TTL expectations
+
+- active/complete report state: minutes, generally no more than 30–60 minutes
+- screenshot: minutes, generally no more than 30–60 minutes
+- deduplication key: shorter than or equal to report TTL
+- queue payload: deleted when processed according to queue semantics
+
+Exact TTLs should be configurable and documented in the privacy materials.
+
+---
+
+## 5. Embedded report evidence
+
+Because the report is temporary and relatively small, evidence can be embedded in the report JSON instead of split into relational tables.
+
+### 5.1 RedirectRecord
 
 | Field | Type | Required | Description |
 |---|---|---:|---|
-| `id` | integer/UUID | yes | Internal record identifier |
-| `analysis_id` | reference | yes | Parent analysis job |
-| `sequence` | integer | yes | Zero-based sequence number |
+| `sequence` | integer | yes | Zero-based redirect sequence |
 | `url` | string | yes | URL for this hop, treated as sensitive |
-| `status_code` | integer/null | no | HTTP response status |
-| `response_time_ms` | integer/null | no | Timing evidence |
-| `policy_blocked` | boolean | yes | Whether this hop was stopped by policy |
+| `statusCode` | integer/null | no | HTTP response status |
+| `responseTimeMs` | integer/null | no | Timing evidence |
+| `policyBlocked` | boolean | yes | Whether this hop was stopped by policy |
 
-### Notes
-
-- Redirect URLs may carry tokens in query strings and require the same privacy treatment as input/final URLs.
-- A policy-blocked redirect should produce an explicit indicator.
-
----
-
-## 5. AnalysisIndicator
-
-Structured evidence contributing to the report and score.
-
-### Fields
+### 5.2 AnalysisIndicator
 
 | Field | Type | Required | Description |
 |---|---|---:|---|
-| `id` | integer/UUID | yes | Internal identifier |
-| `analysis_id` | reference | yes | Parent analysis job |
 | `code` | string | yes | Stable machine-readable indicator code |
 | `category` | enum | yes | `destination`, `transport`, `page_behavior`, `reputation`, `content`, `analysis_quality` |
 | `severity` | enum | yes | `info`, `low`, `medium`, `high` |
 | `confidence` | enum | yes | `low`, `medium`, `high` |
 | `message` | text | yes | User-readable explanation |
-| `technical_details` | JSON/null | no | Optional structured details for advanced display/debugging |
-| `created_at` | timestamp | yes | Creation time |
+| `technicalDetails` | object/null | no | Optional structured details |
 
-### Example indicator codes
-
-- `url_shortener`
-- `redirect_chain`
-- `cross_domain_redirect`
-- `ip_literal_host`
-- `unusual_port`
-- `embedded_credentials`
-- `punycode_domain`
-- `http_not_https`
-- `tls_invalid`
-- `credential_form`
-- `payment_form`
-- `download_attempt`
-- `permission_request`
-- `redirect_loop`
-- `policy_blocked_destination`
-- `analysis_timeout`
-- `threat_intel_match`
-- `threat_intel_unavailable`
-
-Indicator definitions should be stable enough for clients to localize or customize display.
-
----
-
-## 6. ThreatIntelMatch
-
-Represents a normalized match from a reputation or threat-intelligence source.
-
-### Fields
+### 5.3 ThreatIntelMatch
 
 | Field | Type | Required | Description |
 |---|---|---:|---|
-| `id` | integer/UUID | yes | Internal identifier |
-| `analysis_id` | reference | yes | Parent analysis job |
 | `source` | string | yes | Provider/feed identifier |
-| `match_type` | string | yes | e.g. `malware_url`, `phishing_url`, `malicious_domain` |
-| `matched_value` | string | yes | URL/domain/value that matched; sensitive |
+| `matchType` | string | yes | e.g. `malware_url`, `phishing_url`, `malicious_domain` |
+| `matchedValue` | string | yes | URL/domain/value that matched; sensitive |
 | `confidence` | enum | yes | `low`, `medium`, `high` |
 | `reference` | string/null | no | Provider reference or listing identifier |
-| `observed_at` | timestamp | yes | Lookup time |
+| `observedAt` | timestamp | yes | Lookup time |
 
-### Notes
-
-- Absence of a match must not be interpreted as proof of legitimacy.
-- Provider-specific raw payloads should not be exposed verbatim through the public report API unless needed.
-
----
-
-## 7. TlsSummary
-
-Optional transport-security evidence.
-
-### Fields
+### 5.4 TlsSummary
 
 | Field | Type | Required | Description |
 |---|---|---:|---|
-| `analysis_id` | reference | yes | Parent analysis job |
 | `valid` | boolean | yes | Whether validation succeeded |
 | `issuer` | string/null | no | Issuer summary |
 | `subject` | string/null | no | Subject summary |
-| `valid_from` | timestamp/null | no | Certificate validity start |
-| `expires_at` | timestamp/null | no | Certificate expiration |
+| `validFrom` | timestamp/null | no | Certificate validity start |
+| `expiresAt` | timestamp/null | no | Certificate expiration |
 | `protocol` | string/null | no | TLS protocol if captured |
 | `error` | string/null | no | Safe validation/navigation error category |
 
----
-
-## 8. PageSummary
-
-Passive page-content and behavior observations.
-
-### Fields
+### 5.5 PageSummary
 
 | Field | Type | Required | Description |
 |---|---|---:|---|
-| `analysis_id` | reference | yes | Parent analysis job |
 | `title` | string/null | no | Page title |
-| `visible_text_summary` | text/null | no | Limited visible-text evidence |
-| `final_http_status` | integer/null | no | Final navigation status |
-| `requests_credentials` | boolean | yes | Whether password/login-like fields were observed |
-| `requests_payment_information` | boolean | yes | Whether payment-like fields were observed |
-| `requests_otp` | boolean | yes | Whether one-time-code fields were observed |
-| `requested_permissions` | JSON array | yes | Browser permissions requested |
-| `download_attempts` | integer | yes | Count of download attempts |
-| `popup_count` | integer/null | no | Observed popup count if implemented |
-| `form_count` | integer/null | no | Number of forms observed |
-| `external_redirects` | integer/null | no | Cross-domain navigation count |
+| `visibleTextSummary` | text/null | no | Limited visible-text evidence |
+| `finalHttpStatus` | integer/null | no | Final navigation status |
+| `requestsCredentials` | boolean | yes | Whether password/login-like fields were observed |
+| `requestsPaymentInformation` | boolean | yes | Whether payment-like fields were observed |
+| `requestsOtp` | boolean | yes | Whether one-time-code fields were observed |
+| `requestedPermissions` | array | yes | Browser permissions requested |
+| `downloadAttempts` | integer | yes | Count of download attempts |
+| `popupCount` | integer/null | no | Observed popup count if implemented |
+| `formCount` | integer/null | no | Number of forms observed |
 
-### Constraints
-
-- `visible_text_summary` must be length-limited.
-- raw HTML must not be stored as a report artifact for ordinary users.
-- sensitive visible content should be treated with the same care as screenshots.
+The visible text summary must be length-limited. Raw HTML must not be stored as a client-accessible report artifact.
 
 ---
 
-## 9. ReportArtifact
+## 6. ScreenshotArtifact
 
-Reference to binary or large artifacts derived from analysis.
+The only client-accessible binary artifact in the simple MVP should be the analysis screenshot.
 
-### Fields
+### Logical fields
 
 | Field | Type | Required | Description |
 |---|---|---:|---|
-| `id` | string/UUID | yes | Artifact identifier |
-| `analysis_id` | reference | yes | Parent analysis job |
-| `artifact_type` | enum | yes | Initially `screenshot` only |
-| `storage_backend` | string | yes | `local`, `s3`, or implementation-specific value |
-| `storage_key` | string | yes | Internal object key/path, not user-controlled |
-| `content_type` | string | yes | e.g. `image/png` |
+| `artifact_type` | enum | yes | `screenshot` |
+| `content_type` | string | yes | e.g. `image/png` or `image/jpeg` |
 | `size_bytes` | integer | yes | Artifact size |
-| `sha256` | string/null | no | Integrity checksum |
+| `sha256` | string/null | no | Optional integrity checksum |
 | `created_at` | timestamp | yes | Creation time |
-| `expires_at` | timestamp | yes | Expiration/deletion deadline |
+| `expires_at` | timestamp | yes | Expiration deadline |
 
-### Explicitly excluded artifact types in v1
+### Storage posture
+
+For the MVP, the screenshot bytes may be stored directly in Redis under a short-TTL key if compressed and size-capped. This avoids introducing object storage just to support temporary report previews.
+
+If future scale or retention requirements make Redis inappropriate, object storage can be introduced through a deliberate architecture decision. It is not part of the simple baseline.
+
+### Explicitly excluded artifacts
 
 - executable downloads
 - raw HTML documents
@@ -237,40 +202,176 @@ Reference to binary or large artifacts derived from analysis.
 - browser cookies/storage state
 - arbitrary archives/documents/media
 
-Such artifacts may exist transiently in the sandbox for internal detection but must not be exposed through the client API.
+These may exist transiently inside the sandbox but must not be exposed through the client API.
 
 ---
 
-## 10. Mobile local model
+## 7. Mobile local persistence model
 
-Local mobile storage is separate from backend storage.
+The mobile app intentionally supports local persistence while remaining privacy-preserving. Data stored here is local-only and must not synchronize to the backend. A session-only mode should still be available for users who do not want persistent history.
 
-### LocalScanHistoryEntry
+Local persistence has two storage layers:
+
+1. SQLite/`sqflite` for structured history, report metadata, relational deletion state, and artifact references.
+2. Application-private files for screenshot/artifact bytes.
+
+Large binary artifacts should not normally be stored as SQLite blobs. SQLite should store metadata and paths so storage usage and deletion can be managed accurately.
+
+### 7.1 LocalScanHistoryEntry
+
+Represents one scanned QR payload.
 
 | Field | Type | Required | Description |
 |---|---|---:|---|
 | `id` | UUID/string | yes | Local identifier |
 | `scanned_at` | timestamp | yes | Scan time |
 | `payload_type` | enum/string | yes | Local classification |
-| `payload_preview` | string | yes | Potentially redacted preview |
+| `payload_preview` | string | yes | Potentially redacted human-readable preview |
+| `payload_full` | string/null | conditional | Full payload where appropriate and permitted by settings |
 | `payload_sensitive` | boolean | yes | Whether full payload is treated as sensitive |
-| `remote_analysis_id` | string/null | no | Backend analysis ID if submitted |
+| `remote_analysis_id` | string/null | no | Backend analysis ID if submitted; temporary and not a permanent backend reference |
+| `analysis_status` | enum/string/null | no | Last known local/remote analysis state |
 | `local_risk_notes` | JSON/array/null | no | Local heuristic observations |
-| `user_notes` | string/null | no | Future optional field |
+| `is_pinned` | boolean | no | Optional future/manual preservation control |
+| `created_at` | timestamp | yes | Row creation time |
+| `updated_at` | timestamp | yes | Row update time |
 
-### Local requirements
+Sensitive non-URL payloads should generally store redacted previews rather than complete secrets. For URLs, the full URL may be necessary for history usefulness but remains sensitive local data.
 
-- local-only by default
-- no cloud synchronization in MVP
-- user can delete individual/all entries
-- secrets are redacted by default
-- full payload storage should be minimized or opt-in if particularly sensitive
+### 7.2 LocalAnalysisReportCopy
+
+Represents locally retained report data after remote analysis. This is a local cache/copy, not backend persistence.
+
+| Field | Type | Required | Description |
+|---|---|---:|---|
+| `id` | UUID/string | yes | Local report copy identifier |
+| `scan_entry_id` | foreign key | yes | Owning scan-history entry |
+| `remote_analysis_id` | string/null | no | Original backend analysis ID, which may expire remotely |
+| `input_url` | string | yes | Submitted URL |
+| `final_url` | string/null | no | Final observed URL |
+| `risk_score` | integer/null | no | Score displayed to user |
+| `risk_level` | enum/null | no | High/suspicious/no-major-indicators/unknown |
+| `confidence` | enum/null | no | Low/medium/high |
+| `summary` | text/null | no | User-readable report summary |
+| `report_json` | JSON/text | yes | Sanitized report details retained locally |
+| `report_version` | integer | yes | Report schema version |
+| `backend_expires_at` | timestamp/null | no | When the backend copy expired or is expected to expire |
+| `created_at` | timestamp | yes | Local creation time |
+| `updated_at` | timestamp | yes | Local update time |
+
+The local copy allows users to revisit prior outcomes after the backend artifact expires. It must be clearly represented as a historical local record rather than a live reanalysis.
+
+### 7.3 LocalArtifact
+
+Represents a local artifact file such as a screenshot or thumbnail.
+
+| Field | Type | Required | Description |
+|---|---|---:|---|
+| `id` | UUID/string | yes | Artifact identifier |
+| `report_copy_id` | foreign key/null | no | Owning local report copy |
+| `scan_entry_id` | foreign key/null | no | Optional direct scan association |
+| `artifact_type` | enum/string | yes | `screenshot`, `thumbnail`, or other approved local type |
+| `file_path` | string | yes | Application-private relative path |
+| `mime_type` | string | yes | Image/content type |
+| `byte_size` | integer | yes | Size used for storage accounting |
+| `created_at` | timestamp | yes | Creation time |
+| `last_accessed_at` | timestamp/null | no | Helps cache/eviction policy |
+| `checksum` | string/null | no | Optional integrity/deduplication aid |
+
+### 7.4 SQLite schema expectations
+
+The implementation should use normal SQLite capabilities:
+
+- foreign keys with cascading deletion where appropriate
+- indexes on `scanned_at`, `payload_type`, and report associations
+- schema versioning/migrations through `sqflite` database versions
+- transactions for multi-table deletion
+- sized previews so enormous payloads cannot create unbounded database rows
+
+A minimal relational shape is:
+
+```text
+scan_entries
+├── id PRIMARY KEY
+├── scanned_at
+├── payload_type
+├── payload_preview
+├── payload_full NULL
+├── payload_sensitive
+├── remote_analysis_id NULL
+└── local_risk_notes NULL
+
+local_analysis_reports
+├── id PRIMARY KEY
+├── scan_entry_id REFERENCES scan_entries(id) ON DELETE CASCADE
+├── remote_analysis_id NULL
+├── input_url/final_url
+├── risk_score/risk_level/confidence
+├── summary
+├── report_json
+└── timestamps
+
+local_artifacts
+├── id PRIMARY KEY
+├── report_copy_id REFERENCES local_analysis_reports(id) ON DELETE CASCADE
+├── scan_entry_id REFERENCES scan_entries(id) ON DELETE CASCADE
+├── artifact_type
+├── file_path
+├── mime_type
+├── byte_size
+└── timestamps
+```
+
+### 7.5 Data & Storage screen model
+
+The dedicated Data & Storage screen does not need a separate persisted analytics model. It should compute live usage from:
+
+- SQLite database file size
+- screenshot/artifact file sizes recorded in `local_artifacts` and verified on disk
+- temporary cache directory size
+- miscellaneous application-private storage where attributable
+
+Useful displayed categories:
+
+| Category | Examples |
+|---|---|
+| Scan history/report metadata | SQLite rows and database overhead |
+| Cached screenshots/artifacts | image files retained for reports |
+| Temporary cache | incomplete/transient files safe to clear |
+| Total app data | combined local footprint |
+
+Deletion operations should distinguish:
+
+- delete one scan entry and its associated report/artifacts
+- clear screenshots/artifacts only
+- clear scan history and report copies
+- clear temporary cache
+- delete all scan/report content
+- reset application preferences as a separate, clearly labeled action
+
+Deletion must remove database rows and files together. Orphaned files should be cleaned up opportunistically and counted as reclaimable cache/storage where appropriate. Because deleting SQLite rows does not necessarily shrink the database file, bulk deletion should trigger `VACUUM` or an incremental-vacuum strategy when appropriate so the Data & Storage screen reflects reclaimed space.
+
+Platform backup behavior must be deliberate. Scan-history databases and report artifacts should be excluded from operating-system cloud backups where platform controls permit, unless a future product decision explicitly accepts backup-based synchronization.
+
+### 7.6 Local retention settings
+
+Retention settings may live in `shared_preferences` rather than SQLite because they are simple application preferences. They must still govern SQLite/file cleanup.
+
+Recommended configurable policies:
+
+- retention duration: 7 days, 30 days, 90 days, or keep until manually deleted; 30 days is the recommended initial default
+- maximum screenshot/artifact storage size; 50 MB is the recommended initial default
+- whether detailed report copies are retained
+- whether screenshots are cached locally
+- session-only/history-disabled mode
+
+Automatic deletion should prefer removing oldest screenshots first, then older nonessential cached artifacts. Basic scan-history entries should not be silently removed by a screenshot cache cap unless the user configured time-based retention or explicitly clears history.
 
 ---
 
-## 11. Derived fields and scoring inputs
+## 8. Derived fields and scoring inputs
 
-The following values may be derived rather than independently stored:
+The following values may be derived rather than separately stored:
 
 - final domain
 - redirect count
@@ -280,69 +381,35 @@ The following values may be derived rather than independently stored:
 - whether page requested sensitive information
 - number of threat-intelligence matches
 
-Storing redundant derived fields can simplify report generation but increases consistency requirements. The preferred approach is to store raw structured evidence and calculate risk deterministically.
+Because reports are temporary, simplicity is preferable to maintaining elaborate derived persistence.
 
 ---
 
-## 12. Retention model
-
-Every analysis job and artifact should carry expiration metadata.
+## 9. Retention model
 
 ```text
-created_at → analysis execution → completed/failed → expires_at → deletion/anonymization
+created → active analysis → completed/failed → short temporary retrieval window → expired/deleted
 ```
 
-### Required deletion behavior
+Required backend deletion behavior:
 
-- expired screenshots deleted or inaccessible
-- browser profiles deleted at job completion
-- transient downloads deleted at job completion
-- metadata expired according to policy
-- cleanup failures visible through operational monitoring
+- expired Redis keys become inaccessible automatically
+- browser profiles/workspaces deleted immediately after job completion
+- transient downloads deleted immediately after job completion
+- no server-side scan history is maintained
+- cleanup failures and unexpected Redis growth are operationally visible
 
-### Hash-based long-term statistics
+Required local deletion behavior:
 
-If long-term aggregate statistics are needed, prefer non-reversible canonical URL hashes without paths/query strings or aggregate counters that cannot reveal scanned destinations.
+- individual deletion removes scan rows, local report rows, and artifact files consistently
+- “clear local data” removes SQLite history/report data and artifact files
+- temporary cache deletion must not remove intentionally retained history or report copies
+- retention and storage-cap cleanup run in the background and surface failures rather than silently accumulating data
+- storage usage shown to the user is recalculated after deletion
 
 ---
 
-## 13. Database implementation guidance
-
-### PostgreSQL mapping
-
-Suggested relational tables:
-
-```text
-analysis_jobs
-redirect_records
-analysis_indicators
-threat_intel_matches
-tls_summaries
-page_summaries
-report_artifacts
-```
-
-Use foreign keys and cascading behavior carefully. Deletion must respect privacy and audit requirements.
-
-### Redis usage
-
-Redis may contain short-lived:
-
-- queue data
-- deduplication keys
-- job-status acceleration
-- rate-limit state
-- threat-intel cache entries
-
-Redis should not be the sole long-term record unless explicitly designed for persistence.
-
-### Object storage
-
-Screenshots and other approved binary artifacts belong in object or file storage, not relational rows.
-
----
-
-## 14. Data validation invariants
+## 10. Data validation invariants
 
 The implementation should enforce these invariants:
 
@@ -350,14 +417,14 @@ The implementation should enforce these invariants:
 - A failed analysis must have an error code.
 - `risk_level` must be `unknown` if analysis evidence is insufficient.
 - `expires_at` must always be present.
-- artifact expiration must not exceed configured maximum retention.
 - redirect sequences must be unique within an analysis.
-- public API responses must not expose worker internals or storage keys.
+- public API responses must not expose worker internals or Redis key names.
 - raw target downloads must never be exposed as report artifacts.
+- screenshot size must not exceed configured limits.
 
 ---
 
-## 15. Schema evolution
+## 11. Schema evolution
 
 Use `report_version` to manage report-generation changes.
 
@@ -368,12 +435,30 @@ Rules:
 - Mobile clients must tolerate unknown fields.
 - Major incompatible changes require a new API version or migration plan.
 
+Because backend reports are temporary, long-term migration infrastructure is unnecessary.
+
 ---
 
-## 16. Data-model open questions
+## 12. Explicitly out of scope
 
-1. Should query strings be stored in full for short-term analysis reports, or redacted after scoring?
-2. Should the data model support user feedback on false positives/negatives?
-3. Should artifacts support encrypted-at-rest envelope keys separate from database credentials?
-4. Is PostgreSQL required in the first implementation milestone, or is a Redis-only prototype acceptable temporarily?
-5. Should local mobile history store full payloads at all for sensitive types, or only type/preview/metadata?
+The simplified target product does not include:
+
+- server-side user accounts
+- server-side scan history
+- relational user tables
+- persistent public/private report archives
+- cloud synchronization
+- durable object-storage report libraries
+- long-term analytics tied to scan contents
+
+Introducing any of these would materially change the privacy and architecture model and would require new documentation and decision records.
+
+---
+
+## 13. Data-model open questions
+
+1. What exact Redis TTL should balance user convenience and privacy?
+2. Should query strings be redacted even in temporary reports after scoring?
+3. Should local mobile history store full payloads at all for sensitive types, or only type/preview/metadata?
+4. Should screenshot bytes be capped aggressively enough for Redis memory safety?
+5. Does a 50 MB screenshot/artifact cap remain appropriate after measuring real compressed screenshot sizes?
