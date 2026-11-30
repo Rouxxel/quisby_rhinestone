@@ -160,6 +160,10 @@ class AnalysisRepository:
             return False
         return bool(await self._client.expire(_lock_key(analysis_id), self._lock_ttl))
 
+    async def is_locked(self, analysis_id: str) -> bool:
+        """Whether some worker currently holds the job lock."""
+        return bool(await self._client.exists(_lock_key(analysis_id)))
+
     async def release_lock(self, analysis_id: str, owner: str) -> None:
         """Release the lock if it is still held by ``owner``."""
         current = await self._client.get(_lock_key(analysis_id))

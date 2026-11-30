@@ -2,7 +2,7 @@
 
 REST API for Quisby-Rhinestone. It accepts URLs decoded from QR codes, analyzes them in a disposable remote browser sandbox, and returns temporary, explainable risk reports. The backend stores **no accounts, no scan history, and no durable user data**: analysis state lives only in Redis with short TTLs.
 
-> **Status:** the REST API (URL validation, destination policy, ephemeral job/report state, analysis endpoints, health) is in place. The sandbox worker that performs the browser analysis is under development; until it runs, submitted analyses stay `queued`.
+> **Status:** the REST API and the sandbox worker are in place: submitted URLs are analyzed in a disposable Chromium behind an egress proxy, and reports list explainable indicators. Threat-intelligence enrichment and the overall risk score are under development, so reports currently use `riskLevel: "unknown"`.
 
 ## Contents
 
@@ -22,7 +22,17 @@ REST API for Quisby-Rhinestone. It accepts URLs decoded from QR codes, analyzes 
 |---|---|
 | **API** (`main.py`, `src/`) | Validates requests, applies rate limits, creates analysis jobs, returns status and reports. Never browses untrusted pages. |
 | **Redis** | Queue broker and ephemeral (TTL-bound) job, report, and screenshot state. Runs without persistence. |
-| **Sandbox worker** *(in development)* | Opens URLs in a disposable, isolated Chromium instance and extracts evidence. |
+| **Sandbox worker** (`src/worker/`) | Dramatiq consumer. Opens each URL in a brand-new headless Chromium (own profile, workspace, and sandbox), checks every request and redirect hop against the destination policy, and extracts passive evidence and a capped screenshot. |
+| **Egress proxy** (`docker/egress-proxy/`) | Squid forward proxy and the worker's only route to the Internet. Resolves destinations itself and refuses private, loopback, link-local, metadata, and reserved addresses and non-web ports, independently of the worker's own checks. |
+
+How one analysis flows:
+
+1. `POST /api/v1/analyses` validates the URL (syntax, scheme, credentials, ports, blocked hosts, DNS) and enqueues a Dramatiq message containing only the analysis ID.
+2. A worker claims the job with a heartbeat-refreshed lock and marks it `running`.
+3. A fresh Chromium loads the URL through the egress proxy. Every request, including each redirect hop and client-side redirect, is paused via the DevTools `Fetch` domain and checked against the policy; prohibited ones are aborted and counted.
+4. The worker records redirects, final URL and status, TLS details, title, a visible-text excerpt, form/download/permission/popup behavior, and a size-capped JPEG screenshot, then derives indicators.
+5. The report and screenshot are stored in Redis with the report TTL; the browser, profile, and workspace are destroyed.
+6. Navigation problems end the job as `rejected` or `failed` and are never retried. If a worker dies, its lock expires and the job is reported as `failed` (`worker_lost`) instead of staying `running`.
 
 See [`documentation/architecture/ARCHITECTURE.md`](../documentation/architecture/ARCHITECTURE.md) for the full design and trust boundaries.
 
@@ -44,11 +54,16 @@ backend/
 │   │   └── state/                       # Ephemeral analysis repository (Redis, TTL-bound)
 │   ├── security/url_policy.py           # URL normalization and destination (SSRF) policy
 │   ├── services/                        # Transport-agnostic analysis service, queue, status publisher
-│   └── utils/                           # Logger, rate limiter, error handlers, middleware, redaction
-├── tests/                               # pytest suite
-├── Dockerfile                           # Multi-stage, non-root image
-├── docker-compose.yml                   # API + ephemeral Redis
-├── requirements.txt                     # Pinned runtime dependencies
+│   ├── utils/                           # Logger, rate limiter, error handlers, middleware, redaction
+│   └── worker/                          # Dramatiq broker/actor, job runner, browser analyzer, indicators
+├── docker/
+│   ├── worker/                          # Worker image and Chromium-compatible seccomp profile
+│   └── egress-proxy/                    # Squid image and destination policy
+├── tests/                               # pytest suite (unit, API, worker, real-Chromium fixture tests)
+├── Dockerfile                           # API image: multi-stage, non-root
+├── docker-compose.yml                   # API, worker, egress proxy, ephemeral Redis on separated networks
+├── requirements.txt                     # Pinned API dependencies
+├── requirements-worker.txt              # API dependencies plus Playwright (worker)
 ├── requirements-dev.txt                 # Pinned test and tooling dependencies
 ├── pyproject.toml                       # ruff, mypy, pytest, coverage settings
 ├── .env.example                         # Environment-variable reference
@@ -59,6 +74,7 @@ backend/
 
 - Python 3.12+
 - Redis 7+ (or Docker for the Compose stack)
+- For running the worker or its browser tests outside Docker: `python -m playwright install chromium`
 
 ## Local setup
 
@@ -82,6 +98,14 @@ python main.py
 The API listens on `http://localhost:8000` by default. Interactive documentation is served at `/docs`.
 
 Without a running Redis instance the API still starts, and the health endpoint reports `degraded`.
+
+To process analyses locally without Docker, start a worker in a second terminal (with the virtual environment active):
+
+```bash
+dramatiq src.worker.actors --processes 1 --threads 1
+```
+
+Without the egress proxy the worker resolves destinations itself and enforces only the application-level policy. Use the Compose stack for the full network isolation.
 
 ## Configuration
 
@@ -109,6 +133,7 @@ The merged result is validated at startup by Pydantic models in `config_loader.p
 | `queue` | Queue name, retry limit, job lock TTL |
 | `ssrf_policy` | Allowed schemes and ports, blocked hostnames and suffixes, single-label host rule, blocked network ranges |
 | `threat_intel` | Provider toggles and timeouts |
+| `worker` | Egress proxy URL, Chromium sandbox toggle, viewport, user agent, locale, settle time, screenshot quality, text limits, heartbeat interval |
 | `transports` | Reserved settings for a future WebSocket status transport (`enabled` must stay `false` until it exists) |
 
 ### Environment variables
@@ -128,17 +153,44 @@ The merged result is validated at startup by Pydantic models in `config_loader.p
 | `REDIS_HOST` | `redis.host` | Deployment |
 | `REDIS_PORT` | `redis.port` | Deployment |
 | `REDIS_DB` | `redis.db` | Deployment |
+| `WORKER_EGRESS_PROXY_URL` | `worker.egress_proxy_url` | Deployment |
+| `WORKER_CHROMIUM_SANDBOX` | `worker.chromium_sandbox` | Deployment |
 | `REDIS_PASSWORD` | `redis.password` | Secret |
 
 Any other variable is ignored by the configuration loader.
 
 ## Running with Docker Compose
 
+Set a Redis password first; the stack refuses to start without one:
+
 ```bash
+cp .env.example .env
+python -c "import secrets; print(secrets.token_urlsafe(32))"   # paste into REDIS_PASSWORD in .env
 docker compose up --build
 ```
 
-This starts the API (bound to `127.0.0.1:${SERVER_PORT:-8000}`) and a Redis instance with persistence disabled, so analysis state never survives a restart. The API container runs as a non-root user with a read-only filesystem, no Linux capabilities, and `no-new-privileges`. `.env` files are excluded from the image.
+Services and networks:
+
+| Service | Networks | Notes |
+|---|---|---|
+| `api` | `control` | Published on `127.0.0.1:${SERVER_PORT:-8000}` only |
+| `redis` | `control`, `sandbox` | Password-protected; no RDB snapshots or append-only file; data on `tmpfs` |
+| `worker` | `sandbox` | No direct Internet route, no DNS, cannot reach the API |
+| `egress-proxy` | `sandbox`, `egress` | The only path from the worker to the Internet |
+
+`sandbox` is an `internal` Docker network, so the worker can only talk to Redis and the egress proxy.
+
+Container hardening:
+
+- every container runs read-only with `no-new-privileges` and all Linux capabilities dropped;
+- the API, worker (`pwuser`), proxy (`proxy`), and Redis run as non-root users;
+- the worker has CPU, memory, and process limits, a size-limited `tmpfs` workspace, and only the Redis password as a secret;
+- Chromium runs with its own sandbox enabled, which needs the seccomp profile in [`docker/worker/seccomp_profile.json`](docker/worker/seccomp_profile.json): Docker's default profile plus user-namespace creation and `chroot` (Chromium's namespace sandbox), with no added capabilities;
+- the proxy keeps no cache and writes no access logs, so visited URLs are not recorded.
+
+The Playwright base image is designed for testing rather than hostile content; stronger runtime isolation (gVisor, Kata Containers, or Firecracker) is the planned production hardening.
+
+> When you change `docker/worker/seccomp_profile.json`, recreate the worker container (`docker compose up -d --force-recreate worker`); Compose does not detect changes inside that file.
 
 ## Quality checks
 
@@ -151,7 +203,7 @@ mypy src main.py tests
 pytest --cov
 ```
 
-Coverage must stay at or above 80%. Tests use an in-memory Redis replacement (`fakeredis`), so no external services are required.
+Coverage must stay at or above 80%. Tests use an in-memory Redis replacement (`fakeredis`) and Dramatiq's `StubBroker`, so no external services are required. Tests marked `browser` launch a real headless Chromium against a local fixture website (`tests/fixture_site.py`) and are skipped automatically when Chromium is not installed; run only the fast tests with `pytest -m "not browser"`.
 
 ## API
 

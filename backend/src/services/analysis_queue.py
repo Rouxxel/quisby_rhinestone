@@ -13,10 +13,14 @@ validate it independently.
 """
 
 # Native imports
+import asyncio
 from typing import Protocol
 
 # Third-party imports
-from redis.asyncio import Redis
+from dramatiq import Broker
+
+# Other files imports
+from src.worker.broker import enqueue_analysis
 
 
 class AnalysisQueue(Protocol):
@@ -27,12 +31,13 @@ class AnalysisQueue(Protocol):
         ...
 
 
-class RedisListAnalysisQueue:
-    """Minimal queue producer: pushes job IDs onto a Redis list."""
+class DramatiqAnalysisQueue:
+    """Enqueues analysis jobs on the Dramatiq broker shared with the workers."""
 
-    def __init__(self, client: Redis, queue_name: str) -> None:
-        self._client = client
-        self._key = f"queue:{queue_name}"
+    def __init__(self, broker: Broker, queue_name: str) -> None:
+        self._broker = broker
+        self._queue_name = queue_name
 
     async def enqueue(self, analysis_id: str) -> None:
-        await self._client.rpush(self._key, analysis_id)
+        # The Dramatiq Redis client is synchronous; keep the event loop free
+        await asyncio.to_thread(enqueue_analysis, self._broker, self._queue_name, analysis_id)

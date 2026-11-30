@@ -9,8 +9,12 @@
 
 FastAPI dependency providers. Tests override ``get_resolver`` to avoid real
 DNS lookups; everything else is assembled from the shared configuration and
-Redis connection.
+Redis connection. The Dramatiq broker is created lazily so importing the API
+never contacts Redis.
 """
+
+# Native imports
+from functools import lru_cache
 
 # Third-party imports
 from fastapi import Depends
@@ -21,9 +25,10 @@ from src.models.error_models import ApiError, ErrorCode
 from src.resources.cache.redis_client import redis_manager
 from src.resources.state.analysis_repository import AnalysisRepository
 from src.security.url_policy import Resolver, system_resolver
-from src.services.analysis_queue import RedisListAnalysisQueue
+from src.services.analysis_queue import AnalysisQueue, DramatiqAnalysisQueue
 from src.services.analysis_service import AnalysisService
 from src.services.status_publisher import RepositoryStatusPublisher
+from src.worker.broker import build_broker
 
 
 def get_resolver() -> Resolver:
@@ -31,7 +36,20 @@ def get_resolver() -> Resolver:
     return system_resolver
 
 
-def get_analysis_service(resolver: Resolver = Depends(get_resolver)) -> AnalysisService:  # noqa: B008
+@lru_cache(maxsize=1)
+def _producer_queue() -> DramatiqAnalysisQueue:
+    return DramatiqAnalysisQueue(build_broker(settings.redis), settings.queue.analysis_queue_name)
+
+
+def get_analysis_queue() -> AnalysisQueue:
+    """Queue producer handing jobs to the sandbox workers."""
+    return _producer_queue()
+
+
+def get_analysis_service(
+    resolver: Resolver = Depends(get_resolver),  # noqa: B008
+    queue: AnalysisQueue = Depends(get_analysis_queue),  # noqa: B008
+) -> AnalysisService:
     """
     Build the analysis service for one request.
 
@@ -51,7 +69,7 @@ def get_analysis_service(resolver: Resolver = Depends(get_resolver)) -> Analysis
     )
     return AnalysisService(
         repository=repository,
-        queue=RedisListAnalysisQueue(client, settings.queue.analysis_queue_name),
+        queue=queue,
         publisher=RepositoryStatusPublisher(repository),
         settings=settings,
         resolver=resolver,

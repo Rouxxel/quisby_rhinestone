@@ -52,6 +52,8 @@ ENV_OVERRIDES: dict[str, tuple[str, ...]] = {
     "REDIS_PORT": ("redis", "port"),
     "REDIS_DB": ("redis", "db"),
     "CORS_ALLOWED_ORIGINS": ("cors", "allowed_origins"),
+    "WORKER_EGRESS_PROXY_URL": ("worker", "egress_proxy_url"),
+    "WORKER_CHROMIUM_SANDBOX": ("worker", "chromium_sandbox"),
 }
 
 # Environment variables whose values are lists (comma-separated)
@@ -254,6 +256,31 @@ class ThreatIntelSettings(_StrictModel):
     providers: ThreatIntelProvidersSettings
 
 
+class WorkerSettings(_StrictModel):
+    """Sandbox worker and browser settings."""
+
+    egress_proxy_url: str | None = None
+    chromium_sandbox: bool = True
+    viewport_width: int = Field(ge=200, le=1920)
+    viewport_height: int = Field(ge=200, le=4000)
+    user_agent: str = Field(min_length=10)
+    locale: str = Field(min_length=2)
+    settle_time_seconds: float = Field(ge=0, le=15)
+    screenshot_jpeg_quality: int = Field(ge=10, le=95)
+    max_title_chars: int = Field(ge=10, le=1000)
+    max_visible_text_chars: int = Field(ge=0, le=5000)
+    heartbeat_interval_seconds: float = Field(gt=0)
+
+    @field_validator("egress_proxy_url")
+    @classmethod
+    def _proxy_format(cls, value: str | None) -> str | None:
+        if value is None or not value.strip():
+            return None
+        if not value.startswith(("http://", "https://")):
+            raise ValueError("egress_proxy_url must be an http(s) proxy URL")
+        return value.strip()
+
+
 class WebSocketTransportSettings(_StrictModel):
     """Reserved for a future WebSocket status transport; not implemented yet."""
 
@@ -285,6 +312,7 @@ class AppSettings(_StrictModel):
     queue: QueueSettings
     ssrf_policy: SsrfPolicySettings
     threat_intel: ThreatIntelSettings
+    worker: WorkerSettings
     transports: TransportsSettings
 
 

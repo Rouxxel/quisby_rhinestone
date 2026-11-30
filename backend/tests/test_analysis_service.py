@@ -11,9 +11,10 @@ from src.core_specs.configuration.config_loader import settings
 from src.models.analysis_models import AnalysisStatus, utc_now
 from src.models.error_models import ApiError, ErrorCode
 from src.resources.state.analysis_repository import AnalysisRepository
-from src.services.analysis_queue import RedisListAnalysisQueue
+from src.services.analysis_queue import DramatiqAnalysisQueue
 from src.services.analysis_service import AnalysisService
 from src.services.status_publisher import RepositoryStatusPublisher
+from tests.conftest import queued_messages, stub_broker
 
 PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 16
 
@@ -41,7 +42,7 @@ def repository(redis: fakeredis.FakeAsyncRedis) -> AnalysisRepository:
 def service(redis: fakeredis.FakeAsyncRedis, repository: AnalysisRepository) -> AnalysisService:
     return AnalysisService(
         repository=repository,
-        queue=RedisListAnalysisQueue(redis, "test_queue"),
+        queue=DramatiqAnalysisQueue(stub_broker, settings.queue.analysis_queue_name),
         publisher=RepositoryStatusPublisher(repository),
         settings=settings,
         resolver=public_resolver,
@@ -57,7 +58,7 @@ def test_service_module_has_no_http_dependencies() -> None:
 async def test_create_queues_job(service: AnalysisService, redis: fakeredis.FakeAsyncRedis) -> None:
     created = await service.create_analysis("  https://Example.com/path  ")
     assert created.status is AnalysisStatus.QUEUED
-    assert await redis.lrange("queue:test_queue", 0, -1) == [created.analysis_id.encode()]
+    assert queued_messages() == [created.analysis_id]
     status = await service.get_analysis(created.analysis_id)
     assert status.input_url == "https://Example.com/path"
     assert (created.expires_at - created.created_at).total_seconds() == settings.analysis.report_ttl_seconds
@@ -67,7 +68,7 @@ async def test_duplicate_active_url_reuses_job(service: AnalysisService, redis: 
     first = await service.create_analysis("https://example.com/a#one")
     second = await service.create_analysis("https://EXAMPLE.com/a#two")
     assert first.analysis_id == second.analysis_id
-    assert await redis.llen("queue:test_queue") == 1
+    assert len(queued_messages()) == 1
 
 
 async def test_finished_job_is_not_reused(service: AnalysisService, repository: AnalysisRepository) -> None:

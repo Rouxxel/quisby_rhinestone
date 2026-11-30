@@ -30,10 +30,18 @@ class StatusPublisher(Protocol):
 
 
 class RepositoryStatusPublisher:
-    """Stores status changes in Redis, where polling clients read them."""
+    """
+    Stores status changes in Redis, where polling clients read them.
+
+    Once a job leaves the active states its deduplication pointer is cleared
+    so the next scan of the same URL is analyzed afresh.
+    """
 
     def __init__(self, repository: AnalysisRepository) -> None:
         self._repository = repository
 
     async def publish(self, record: AnalysisRecord) -> bool:
-        return await self._repository.save(record)
+        published = await self._repository.save(record)
+        if not record.status.is_active:
+            await self._repository.forget_active(record.canonical_url_hash, record.id)
+        return published

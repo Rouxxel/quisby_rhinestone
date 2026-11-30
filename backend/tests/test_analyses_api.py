@@ -11,6 +11,7 @@ from httpx import ASGITransport, AsyncClient
 from src.core_specs.configuration.config_loader import settings
 from src.models.analysis_models import AnalysisStatus
 from src.resources.state.analysis_repository import AnalysisRepository
+from tests.conftest import queued_messages
 
 ANALYSES = settings.endpoints.create_analysis.full_path
 PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 16
@@ -32,8 +33,7 @@ async def test_create_returns_202_and_queues(client: AsyncClient, connected_redi
     assert set(body) == {"analysisId", "status", "createdAt", "expiresAt"}
     assert body["status"] == "queued"
     assert body["createdAt"].endswith("Z")
-    queue = await connected_redis.lrange(f"queue:{settings.queue.analysis_queue_name}", 0, -1)
-    assert queue == [body["analysisId"].encode()]
+    assert queued_messages() == [body["analysisId"]]
 
 
 async def test_get_queued_analysis(client: AsyncClient, connected_redis: fakeredis.FakeAsyncRedis) -> None:

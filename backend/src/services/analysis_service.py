@@ -24,9 +24,11 @@ from datetime import timedelta
 from src.core_specs.configuration.config_loader import AppSettings
 from src.models.analysis_models import (
     AnalysisCreatedResponse,
+    AnalysisError,
     AnalysisRecord,
     AnalysisStatus,
     AnalysisStatusResponse,
+    RiskLevel,
     utc_now,
 )
 from src.models.error_models import ApiError, ErrorCode
@@ -36,6 +38,8 @@ from src.services.analysis_queue import AnalysisQueue
 from src.services.status_publisher import StatusPublisher
 from src.utils.custom_logger import log_handler
 from src.utils.redaction import redact_url
+
+WORKER_LOST_MESSAGE = "The analysis was interrupted before it could finish. Please try again."
 
 
 def _not_found() -> ApiError:
@@ -139,7 +143,7 @@ class AnalysisService:
         Raises:
             ApiError: ``analysis_not_found`` for unknown, malformed, or expired IDs.
         """
-        record = await self._load(analysis_id)
+        record = await self._recover_abandoned(await self._load(analysis_id))
         return record.to_status_response(screenshot_url=self.screenshot_path(record.id))
 
     async def get_screenshot(self, analysis_id: str) -> Screenshot:
@@ -157,15 +161,30 @@ class AnalysisService:
 
     async def publish_status(self, record: AnalysisRecord) -> bool:
         """
-        Publish a status change (used by workers).
-
-        Once a job leaves the active states its deduplication pointer is
-        cleared so the next scan of the same URL is analyzed afresh.
+        Publish a status change.
 
         Returns:
             bool: False if the analysis already expired.
         """
-        published = await self._publisher.publish(record)
-        if not record.status.is_active:
-            await self._repository.forget_active(record.canonical_url_hash, record.id)
-        return published
+        return await self._publisher.publish(record)
+
+    async def _recover_abandoned(self, record: AnalysisRecord) -> AnalysisRecord:
+        """
+        Fail a ``running`` job whose worker disappeared.
+
+        A worker holds a heartbeat-refreshed lock while processing. If the
+        lock has expired, the worker crashed or was killed, and the job is
+        reported as failed instead of staying ``running`` until expiry.
+        """
+        if record.status is not AnalysisStatus.RUNNING or record.started_at is None:
+            return record
+        grace = timedelta(seconds=self._settings.queue.job_lock_ttl_seconds)
+        if utc_now() - record.started_at < grace or await self._repository.is_locked(record.id):
+            return record
+        record.status = AnalysisStatus.FAILED
+        record.risk_level = RiskLevel.UNKNOWN
+        record.error = AnalysisError(code="worker_lost", message=WORKER_LOST_MESSAGE)
+        record.completed_at = utc_now()
+        await self.publish_status(record)
+        log_handler.warning("Analysis %s marked failed: worker lost", record.id)
+        return record

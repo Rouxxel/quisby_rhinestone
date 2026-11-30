@@ -1,5 +1,24 @@
+# Quisby-Rhinestone backend stack
+#
+#   control  : api <-> redis                (api is published on 127.0.0.1 only)
+#   sandbox  : worker <-> redis, worker <-> egress-proxy   (internal: no Internet route)
+#   egress   : egress-proxy <-> Internet
+#
+# The worker can reach the Internet only through the egress proxy, which
+# blocks private, loopback, link-local, metadata, and reserved destinations.
+# The worker cannot reach the API. REDIS_PASSWORD must be set in .env.
+
+x-hardening: &hardening
+  read_only: true
+  security_opt:
+    - no-new-privileges:true
+  cap_drop:
+    - ALL
+  restart: unless-stopped
+
 services:
   api:
+    <<: *hardening
     build:
       context: .
       dockerfile: Dockerfile
@@ -11,31 +30,87 @@ services:
     environment:
       SERVER_PORT: "8000"
       REDIS_HOST: redis
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?Set REDIS_PASSWORD in backend/.env}
       LOG_FILE_ENABLED: "false"
     ports:
       - "127.0.0.1:${SERVER_PORT:-8000}:8000"
+    tmpfs:
+      - /tmp
+    networks:
+      - control
     depends_on:
       redis:
         condition: service_healthy
-    restart: unless-stopped
-    read_only: true
-    tmpfs:
-      - /tmp
+
+  worker:
+    <<: *hardening
+    build:
+      context: .
+      dockerfile: docker/worker/Dockerfile
+    image: quisby-rhinestone-worker:local
+    container_name: quisby-rhinestone-worker
+    environment:
+      REDIS_HOST: redis
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?Set REDIS_PASSWORD in backend/.env}
+      WORKER_EGRESS_PROXY_URL: http://egress-proxy:3128
+      LOG_FILE_ENABLED: "false"
     security_opt:
       - no-new-privileges:true
-    cap_drop:
-      - ALL
+      # Docker's default profile plus user-namespace creation, required by Chromium's own sandbox
+      - seccomp=docker/worker/seccomp_profile.json
+    tmpfs:
+      - /tmp:size=512m,mode=1777
+    shm_size: 256m
+    mem_limit: 2g
+    cpus: 2
+    pids_limit: 512
+    networks:
+      - sandbox
+    depends_on:
+      redis:
+        condition: service_healthy
+      egress-proxy:
+        condition: service_started
+
+  egress-proxy:
+    <<: *hardening
+    build:
+      context: docker/egress-proxy
+    image: quisby-rhinestone-egress-proxy:local
+    container_name: quisby-rhinestone-egress-proxy
+    tmpfs:
+      - /tmp
+      - /var/log/squid:uid=13,gid=13
+      - /var/spool/squid:uid=13,gid=13
+      - /run:uid=13,gid=13
+    mem_limit: 256m
+    pids_limit: 128
+    networks:
+      - sandbox
+      - egress
 
   redis:
+    <<: *hardening
     image: redis:7.4-alpine
     container_name: quisby-rhinestone-redis
-    # Ephemeral state only: no RDB snapshots and no append-only file
-    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?Set REDIS_PASSWORD in backend/.env}
+    # Ephemeral state only: no RDB snapshots, no append-only file
+    command: ["sh", "-c", "exec redis-server --save '' --appendonly no --requirepass \"$$REDIS_PASSWORD\""]
     healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
+      test: ["CMD-SHELL", "redis-cli --no-auth-warning -a \"$$REDIS_PASSWORD\" ping | grep -q PONG"]
       interval: 10s
       timeout: 3s
       retries: 5
-    restart: unless-stopped
-    security_opt:
-      - no-new-privileges:true
+    tmpfs:
+      - /data
+    user: "999:1000"
+    networks:
+      - control
+      - sandbox
+
+networks:
+  control: {}
+  sandbox:
+    internal: true
+  egress: {}

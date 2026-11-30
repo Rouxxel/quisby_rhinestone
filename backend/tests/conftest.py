@@ -6,6 +6,14 @@ import os
 os.environ["LOG_FILE_ENABLED"] = "false"
 os.environ["REDIS_ENABLED"] = "true"
 
+# Workers and producers use an in-memory Dramatiq broker during tests
+import dramatiq
+from dramatiq.brokers.stub import StubBroker
+
+stub_broker = StubBroker()
+stub_broker.emit_after("process_boot")
+dramatiq.set_broker(stub_broker)
+
 from collections.abc import AsyncIterator, Iterator, Sequence
 
 import fakeredis
@@ -14,9 +22,27 @@ from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 
 from main import create_app
-from src.api_endpoints.dependencies import get_resolver
+from src.api_endpoints.dependencies import get_analysis_queue, get_resolver
+from src.core_specs.configuration.config_loader import settings
 from src.resources.cache.redis_client import redis_manager
+from src.services.analysis_queue import DramatiqAnalysisQueue
 from src.utils.limiter import limiter
+
+
+@pytest.fixture(autouse=True)
+def reset_broker() -> Iterator[StubBroker]:
+    """Empty the in-memory queues around every test."""
+    stub_broker.flush_all()
+    yield stub_broker
+    stub_broker.flush_all()
+
+
+def queued_messages() -> list[str]:
+    """Analysis IDs currently waiting on the stub analysis queue."""
+    queue_name = settings.queue.analysis_queue_name
+    if queue_name not in stub_broker.queues:
+        return []
+    return [dramatiq.Message.decode(raw).args[0] for raw in list(stub_broker.queues[queue_name].queue)]
 
 
 @pytest.fixture(autouse=True)
@@ -61,6 +87,9 @@ def app() -> FastAPI:
     """Fresh application instance that never performs real DNS lookups."""
     application = create_app()
     application.dependency_overrides[get_resolver] = lambda: fake_resolver
+    application.dependency_overrides[get_analysis_queue] = lambda: DramatiqAnalysisQueue(
+        stub_broker, settings.queue.analysis_queue_name
+    )
     return application
 
 

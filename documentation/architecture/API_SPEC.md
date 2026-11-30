@@ -307,6 +307,23 @@ Status: `200 OK`
 }
 ```
 
+### Analysis outcome codes
+
+A finished analysis that did not produce a report has status `failed` or `rejected`, `riskLevel: "unknown"`, and an `error` object:
+
+| Status | `error.code` | Meaning |
+|---|---|---|
+| `rejected` | `destination_policy_blocked` | The link, a redirect hop, or a client-side redirect led to a prohibited destination; the sandbox never contacted it |
+| `failed` | `navigation_timeout` | The destination did not finish loading before the navigation timeout |
+| `failed` | `navigation_failed` | The destination could not be loaded (connection error, too many redirects, and similar) |
+| `failed` | `destination_unresolvable` | The destination host could not be resolved inside the sandbox |
+| `failed` | `analysis_timeout` | The complete analysis exceeded its overall time limit |
+| `failed` | `analysis_error` | An unexpected sandbox error occurred (no internal details are exposed) |
+| `failed` | `worker_lost` | The worker stopped while processing; the job is not re-run automatically |
+
+Failed or rejected analyses are never retried automatically, so a hostile destination is not visited repeatedly.
+
+
 ### Possible errors
 
 | Status | Code | Meaning |

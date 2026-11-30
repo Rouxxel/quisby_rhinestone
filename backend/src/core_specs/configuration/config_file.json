@@ -151,6 +151,19 @@
             }
         }
     },
+    "worker": {
+        "egress_proxy_url": null,
+        "chromium_sandbox": true,
+        "viewport_width": 412,
+        "viewport_height": 915,
+        "user_agent": "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Mobile Safari/537.36",
+        "locale": "en-US",
+        "settle_time_seconds": 3,
+        "screenshot_jpeg_quality": 70,
+        "max_title_chars": 200,
+        "max_visible_text_chars": 600,
+        "heartbeat_interval_seconds": 10
+    },
     "transports": {
         "websocket": {
             "enabled": false,
