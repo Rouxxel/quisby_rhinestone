@@ -1,12 +1,284 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:quisby_rhinestone/core/external_actions.dart';
+import 'package:quisby_rhinestone/design/ornaments/ornaments.dart';
+import 'package:quisby_rhinestone/design/theme.dart';
+import 'package:quisby_rhinestone/features/payload_result/confirm_action_dialog.dart';
+import 'package:quisby_rhinestone/features/payload_result/payload.dart';
+import 'package:quisby_rhinestone/features/payload_result/redaction.dart';
+import 'package:quisby_rhinestone/features/payload_result/url_heuristics.dart';
+import 'package:quisby_rhinestone/features/scanner/scan_result.dart';
 
-/// Type-specific view of a decoded QR payload with explicit user actions.
-class PayloadResultScreen extends StatelessWidget {
-  const new({super.key});
+/// Type-specific view of a decoded QR payload. Nothing happens automatically:
+/// every external action requires a confirmation, with an extra warning for
+/// risky content.
+class PayloadResultScreen extends ConsumerStatefulWidget {
+  const new({required this.result, super.key});
+
+  final ScanResult result;
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('Scan result')),
-    body: const Center(child: Text('Scan result')),
-  );
+  ConsumerState<PayloadResultScreen> createState() => _PayloadResultScreenState();
+}
+
+class _PayloadResultScreenState extends ConsumerState<PayloadResultScreen> {
+  var _revealed = false;
+
+  QrPayload get _payload => widget.result.payload;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final details = _details();
+    return Scaffold(
+      appBar: AppBar(title: const Text('Scan result')),
+      body: DamaskBackground(
+        child: ListView(
+          padding: const EdgeInsets.all(16),
+          children: [
+            CartoucheHeader(title: _title(_payload.type), subtitle: 'Nothing has been opened'),
+            const SizedBox(height: 16),
+            if (widget.result.snapshot != null)
+              Center(
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(4),
+                  child: Image.memory(widget.result.snapshot!, height: 120, semanticLabel: 'Scanned QR code'),
+                ),
+              ),
+            const SizedBox(height: 12),
+            OrnateFrame(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  for (final (label, value) in details) ...[
+                    Text(label, style: theme.textTheme.labelMedium),
+                    SelectableText(value, style: theme.textTheme.bodyLarge),
+                    const SizedBox(height: 8),
+                  ],
+                  if (_payload.isSensitive)
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: TextButton.icon(
+                        onPressed: () => setState(() => _revealed = !_revealed),
+                        icon: Icon(_revealed ? Icons.visibility_off : Icons.visibility),
+                        label: Text(_revealed ? 'Hide sensitive details' : 'Reveal sensitive details'),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+            for (final warning in _warnings()) ...[const SizedBox(height: 8), _WarningTile(warning: warning)],
+            const SizedBox(height: 8),
+            const FiligreeDivider(),
+            const SizedBox(height: 8),
+            Wrap(spacing: 12, runSpacing: 12, alignment: WrapAlignment.center, children: _actions()),
+          ],
+        ),
+      ),
+    );
+  }
+
+  static String _title(PayloadType type) => switch (type) {
+    PayloadType.url => 'Web link',
+    PayloadType.deepLink => 'App link',
+    PayloadType.wifi => 'Wi-Fi network',
+    PayloadType.phone => 'Phone number',
+    PayloadType.sms => 'Text message',
+    PayloadType.email => 'Email',
+    PayloadType.contact => 'Contact card',
+    PayloadType.geo => 'Location',
+    PayloadType.calendar => 'Calendar event',
+    PayloadType.payment => 'Payment request',
+    PayloadType.text => 'Text',
+    PayloadType.unknown => 'Unrecognized code',
+  };
+
+  String _secret(String? value) => _revealed ? (value ?? '') : Redaction.secret(value);
+
+  List<(String, String)> _details() => switch (_payload) {
+    final UrlPayload p => [('Address', _revealed ? p.raw.trim() : Redaction.url(p.uri)), ('Website', p.uri.host)],
+    final DeepLinkPayload p => [('App scheme', p.scheme), ('Link', p.raw.trim())],
+    final WifiPayload p => [
+      ('Network name', p.ssid),
+      ('Security', p.security.name.toUpperCase()),
+      if (p.password != null) ('Password', _secret(p.password)),
+      if (p.hidden) ('Hidden network', 'Yes'),
+    ],
+    final PhonePayload p => [('Number', p.number)],
+    final SmsPayload p => [('To', p.number), if (p.body != null) ('Pre-filled message', p.body!)],
+    final EmailPayload p => [
+      ('To', p.address),
+      if (p.subject != null) ('Subject', p.subject!),
+      if (p.body != null) ('Message', p.body!),
+    ],
+    final ContactPayload p => [
+      if (p.name != null) ('Name', p.name!),
+      if (p.organization != null) ('Organization', p.organization!),
+      for (final phone in p.phones) ('Phone', phone),
+      for (final email in p.emails) ('Email', email),
+      for (final url in p.urls) ('Link', url),
+    ],
+    final GeoPayload p => [('Coordinates', '${p.latitude}, ${p.longitude}'), if (p.query != null) ('Place', p.query!)],
+    final CalendarPayload p => [
+      if (p.summary != null) ('Event', p.summary!),
+      if (p.start != null) ('Starts', p.start!),
+      if (p.end != null) ('Ends', p.end!),
+      if (p.location != null) ('Location', p.location!),
+      for (final url in p.urls) ('Link', url),
+    ],
+    final PaymentPayload p => [
+      ('Method', p.scheme.toUpperCase()),
+      ('Pays to', p.address),
+      if (p.amount != null) ('Amount', p.amount!),
+      if (p.label != null) ('Label', p.label!),
+    ],
+    final TextPayload p => [('Text', p.raw), for (final url in p.embeddedUrls) ('Contains link', url)],
+    final UnknownPayload p => [
+      ('Why', _unknownReason(p.reason)),
+      if (p.reason != UnknownReason.oversized) ('Content', p.raw) else ('Content', '${p.raw.substring(0, 200)}…'),
+    ],
+  };
+
+  static String _unknownReason(UnknownReason reason) => switch (reason) {
+    UnknownReason.empty => 'The code is empty.',
+    UnknownReason.oversized => 'The code is unusually large and was not interpreted.',
+    UnknownReason.controlCharacters => 'The code contains hidden control characters.',
+    UnknownReason.malformed => 'The code looks like a known format but is malformed.',
+  };
+
+  List<UrlWarning> _warnings() => switch (_payload) {
+    final UrlPayload p => p.warnings,
+    DeepLinkPayload() => const [
+      UrlWarning(
+        UrlWarningCode.embeddedCredentials,
+        WarningSeverity.caution,
+        'App links open another app directly and can trigger actions inside it.',
+      ),
+    ],
+    PaymentPayload() => const [
+      UrlWarning(
+        UrlWarningCode.embeddedCredentials,
+        WarningSeverity.danger,
+        'Payment codes in public places are often replaced by scammers. Check the recipient carefully.',
+      ),
+    ],
+    ContactPayload(:final urls) || CalendarPayload(:final urls) when urls.isNotEmpty => const [
+      UrlWarning(UrlWarningCode.urlShortener, WarningSeverity.caution, 'This card contains a web link.'),
+    ],
+    _ => const [],
+  };
+
+  /// Extra warning shown in the confirmation dialog for risky content.
+  String? _confirmationWarning() {
+    final severity = switch (_payload) {
+      final UrlPayload p => UrlHeuristics.highest(p.warnings),
+      DeepLinkPayload() || PaymentPayload() => WarningSeverity.danger,
+      _ => null,
+    };
+    return switch (severity) {
+      WarningSeverity.danger => 'This code shows strong warning signs. Only continue if you trust where it came from.',
+      WarningSeverity.caution => 'This code shows some warning signs. Make sure you expected it.',
+      _ => null,
+    };
+  }
+
+  List<Widget> _actions() {
+    final copyText = switch (_payload) {
+      final WifiPayload p => p.password,
+      final PaymentPayload p => p.address,
+      _ => _payload.raw.trim(),
+    };
+    final open = switch (_payload) {
+      final UrlPayload p => ('Open in browser', p.uri, 'The link will open in your browser.'),
+      final DeepLinkPayload p => (
+        'Open app',
+        Uri.tryParse(p.raw.trim()),
+        'Another app will open and may act on this link.',
+      ),
+      final PhonePayload p => (
+        'Call',
+        Uri(scheme: 'tel', path: p.number),
+        'Your phone app will open with this number.',
+      ),
+      final SmsPayload p => (
+        'Write message',
+        Uri(scheme: 'sms', path: p.number, queryParameters: p.body == null ? null : {'body': p.body}),
+        'Your messaging app will open. Nothing is sent until you press send.',
+      ),
+      final EmailPayload p => (
+        'Write email',
+        Uri(scheme: 'mailto', path: p.address, queryParameters: {'subject': ?p.subject, 'body': ?p.body}),
+        'Your email app will open. Nothing is sent until you press send.',
+      ),
+      final GeoPayload p => (
+        'Open map',
+        Uri.parse('geo:${p.latitude},${p.longitude}'),
+        'Your maps app will open at this location.',
+      ),
+      _ => null,
+    };
+    return [
+      if (open != null && open.$2 != null)
+        GiltButton(
+          label: open.$1,
+          icon: Icons.open_in_new,
+          onPressed: () => _confirmAndOpen(open.$1, open.$2!, open.$3),
+        ),
+      if (copyText != null && copyText.isNotEmpty)
+        EngravedButton(
+          label: _payload is WifiPayload ? 'Copy password' : 'Copy',
+          icon: Icons.copy,
+          onPressed: () => _copy(copyText),
+        ),
+    ];
+  }
+
+  Future<void> _confirmAndOpen(String title, Uri uri, String explanation) async {
+    final confirmed = await confirmExternalAction(
+      context,
+      title: '$title?',
+      explanation: explanation,
+      confirmLabel: title,
+      warning: _confirmationWarning(),
+    );
+    if (!confirmed || !mounted) {
+      return;
+    }
+    await ref.read(externalLauncherProvider).open(uri);
+  }
+
+  Future<void> _copy(String text) async {
+    await ref.read(externalLauncherProvider).copy(text);
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Copied to the clipboard')));
+    }
+  }
+}
+
+class _WarningTile extends StatelessWidget {
+  const new({required this.warning});
+
+  final UrlWarning warning;
+
+  @override
+  Widget build(BuildContext context) {
+    final risk = Theme.of(context).riskPalette;
+    final color = switch (warning.severity) {
+      WarningSeverity.danger => risk.high,
+      WarningSeverity.caution => risk.suspicious,
+      WarningSeverity.info => risk.unknown,
+    };
+    return Semantics(
+      label: 'Warning: ${warning.message}',
+      excludeSemantics: true,
+      child: ListTile(
+        leading: Icon(Icons.warning_amber_rounded, color: color),
+        title: Text(warning.message),
+        shape: RoundedRectangleBorder(
+          side: BorderSide(color: color),
+          borderRadius: BorderRadius.circular(4),
+        ),
+      ),
+    );
+  }
 }

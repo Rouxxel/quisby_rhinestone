@@ -2,7 +2,7 @@
 
 Flutter app for Android and iOS that reads QR codes without trusting them. Every code is decoded and classified on the device, nothing is opened automatically, and web links can optionally be analyzed in the backend's remote sandbox.
 
-> **Status:** project foundation (identifiers, permissions, configuration, local storage layout, backup exclusion, navigation shell). Scanner, design system, history, and analysis screens are under development.
+> **Status:** scanner, local payload classification, offline link checks, and confirmation-gated result screens are in place. Local history, Data & Storage, remote analysis, and export are under development.
 
 ## Requirements
 
@@ -60,6 +60,15 @@ lib/
     └── settings/               # Privacy and retention settings
 test/                           # Mirrors lib/
 ```
+
+## Scanning and classification
+
+- `features/scanner/`: camera scanning inside the gilded viewfinder (QR codes only, scan window, torch), scanning from gallery images, duplicate suppression while a code stays in view, haptic and visual confirmation, and a cropped snapshot of only the code (`QrSnapshot`); the full camera frame is never kept.
+- `features/payload_result/payload_classifier.dart`: pure, side-effect-free classification into web links, app links, Wi-Fi, phone, SMS, email, contact cards (MECARD/vCard), locations, calendar events, payment requests, text, and unknown/malformed/oversized content.
+- `features/payload_result/url_heuristics.dart`: offline link checks (no HTTPS, raw IP address, international or look-alike characters, unusual port, text hidden before `@`, link shorteners, risky domain endings, long names, token-like parameters).
+- `features/payload_result/redaction.dart`: Wi-Fi passwords and token-like link parameters stay hidden until the user reveals them.
+- Nothing happens automatically. Every external action goes through `confirmExternalAction` and then `ExternalLauncher` (`core/external_actions.dart`), the app's only gateway to other apps; risky content adds an extra warning to the confirmation. Payment codes are never opened, only copied.
+- Camera problems (permission denied, no camera, start failure) show an explanation, a shortcut to the system settings, and scanning from an image as an alternative.
 
 ## Identifiers and permissions
 

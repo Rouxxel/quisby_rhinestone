@@ -22,7 +22,8 @@ Widget _app(String location) => ProviderScope(
 void main() {
   testWidgets('starts on the scanner', (tester) async {
     await tester.pumpWidget(_app(AppRoutes.scanner));
-    await tester.pumpAndSettle();
+    // The viewfinder shimmer repeats indefinitely, so pump a fixed duration instead of settling
+    await tester.pump(const Duration(milliseconds: 500));
     expect(find.byType(ScannerScreen), findsOneWidget);
     final app = tester.widget<MaterialApp>(find.byType(MaterialApp));
     expect(app.title, 'Quisby-Rhinestone');
