@@ -28,22 +28,18 @@ from src.models.analysis_models import (
     AnalysisError,
     AnalysisRecord,
     AnalysisStatus,
-    Confidence,
     PageSummary,
     RiskLevel,
     utc_now,
 )
 from src.resources.state.analysis_repository import AnalysisRepository, ScreenshotRejectedError
+from src.services.risk_scoring import EvidenceQuality, assess_risk
 from src.services.status_publisher import StatusPublisher
+from src.services.threat_intel import LookupTargets, ThreatIntelService
 from src.utils.custom_logger import log_handler
 from src.utils.redaction import redact_url
 from src.worker.evidence import BrowserEvidence, NavigationBlockedError, NavigationError
-from src.worker.indicators import derive_indicators
-
-# Shown until the risk-scoring engine evaluates the collected evidence
-PENDING_SCORING_SUMMARY = (
-    "Evidence was collected in the sandbox. Review the indicators below; no overall risk rating is available yet."
-)
+from src.worker.indicators import SEVERITY_ORDER, derive_indicators, threat_intel_indicators
 
 
 class Analyzer(Protocol):
@@ -81,7 +77,14 @@ def _finish(record: AnalysisRecord, status: AnalysisStatus, code: str, message: 
     record.completed_at = utc_now()
 
 
-async def _complete(record: AnalysisRecord, evidence: BrowserEvidence, repository: AnalysisRepository) -> None:
+async def _complete(
+    record: AnalysisRecord,
+    evidence: BrowserEvidence,
+    repository: AnalysisRepository,
+    settings: AppSettings,
+    threat_intel: ThreatIntelService | None,
+    unavailable_sources: list[str],
+) -> None:
     record.final_url = evidence.final_url
     record.redirects = evidence.redirects
     record.tls = evidence.tls
@@ -93,17 +96,36 @@ async def _complete(record: AnalysisRecord, evidence: BrowserEvidence, repositor
         requested_permissions=evidence.requested_permissions,
         download_attempts=evidence.download_attempts,
     )
-    record.indicators = derive_indicators(record.normalized_url, evidence)
-    record.risk_score = None
-    record.risk_level = RiskLevel.UNKNOWN
-    record.confidence = Confidence.LOW
-    record.summary = PENDING_SCORING_SUMMARY
+
+    if threat_intel is not None:
+        targets = LookupTargets.from_urls(
+            [record.normalized_url, *(hop.url for hop in evidence.redirects), evidence.final_url],
+            settings.threat_intel.max_lookups_per_analysis,
+        )
+        record.threat_intel = await threat_intel.check(targets, unavailable=unavailable_sources)
+
+    indicators = threat_intel_indicators(record.threat_intel) + derive_indicators(record.normalized_url, evidence)
+    record.indicators = sorted(indicators, key=lambda indicator: SEVERITY_ORDER[indicator.severity])
+
+    screenshot_stored = False
     if evidence.screenshot and evidence.screenshot_content_type:
         try:
             await repository.save_screenshot(record.id, evidence.screenshot, evidence.screenshot_content_type)
             record.screenshot_content_type = evidence.screenshot_content_type
+            screenshot_stored = True
         except ScreenshotRejectedError as exc:
             log_handler.warning("Screenshot discarded for analysis %s: %s", record.id, exc)
+
+    quality = EvidenceQuality(
+        page_loaded=evidence.final_url is not None and (evidence.final_status or 0) < 400,
+        complete=not evidence.byte_limit_reached,
+        screenshot_captured=screenshot_stored,
+    )
+    assessment = assess_risk(record.indicators, record.threat_intel, quality, settings.risk_scoring)
+    record.risk_score = assessment.score
+    record.risk_level = assessment.level
+    record.confidence = assessment.confidence
+    record.summary = assessment.summary
     record.status = AnalysisStatus.COMPLETED
     record.completed_at = utc_now()
 
@@ -116,6 +138,8 @@ async def run_analysis_job(
     analyzer: Analyzer,
     settings: AppSettings,
     owner: str,
+    threat_intel: ThreatIntelService | None = None,
+    unavailable_sources: list[str] | None = None,
 ) -> JobOutcome:
     """
     Process one queued analysis.
@@ -127,6 +151,8 @@ async def run_analysis_job(
         analyzer (Analyzer): Sandbox browser analyzer.
         settings (AppSettings): Validated configuration.
         owner (str): Unique identifier of this worker execution (lock owner).
+        threat_intel (ThreatIntelService | None): Reputation enrichment, if configured.
+        unavailable_sources (list[str] | None): Enabled providers that cannot run (missing secrets).
 
     Returns:
         JobOutcome: What happened to the job.
@@ -186,7 +212,7 @@ async def run_analysis_job(
             _finish(record, AnalysisStatus.FAILED, "analysis_error", "The analysis could not be completed.")
             outcome = JobOutcome.FAILED
         else:
-            await _complete(record, evidence, repository)
+            await _complete(record, evidence, repository, settings, threat_intel, unavailable_sources or [])
             outcome = JobOutcome.COMPLETED
         finally:
             heartbeat.cancel()

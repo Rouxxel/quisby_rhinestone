@@ -30,6 +30,7 @@ from src.core_specs.configuration.config_loader import settings
 from src.resources.state.analysis_repository import AnalysisRepository, is_valid_analysis_id
 from src.security.url_policy import system_resolver
 from src.services.status_publisher import RepositoryStatusPublisher
+from src.services.threat_intel import build_threat_intel_service
 from src.utils.custom_logger import log_handler
 from src.worker.broker import ANALYZE_URL_ACTOR, build_broker
 from src.worker.job_runner import Analyzer, JobOutcome, job_timeout_seconds, run_analysis_job
@@ -75,6 +76,7 @@ async def process_analysis(
         screenshot_max_bytes=settings.analysis.screenshot_max_bytes,
         lock_ttl_seconds=settings.queue.job_lock_ttl_seconds,
     )
+    threat_intel, unavailable = build_threat_intel_service(settings, cache=connection)
     try:
         return await run_analysis_job(
             analysis_id,
@@ -83,6 +85,8 @@ async def process_analysis(
             analyzer=analyzer or build_analyzer(),
             settings=settings,
             owner=f"worker-{uuid.uuid4()}",
+            threat_intel=threat_intel,
+            unavailable_sources=unavailable,
         )
     finally:
         if client is None:

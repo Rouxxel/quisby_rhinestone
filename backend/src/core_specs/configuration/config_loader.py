@@ -29,7 +29,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 # Third-party imports
-from pydantic import BaseModel, ConfigDict, Field, SecretStr, ValidationError, field_validator
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, ValidationError, field_validator, model_validator
 
 """PATHS-----------------------------------------------------------"""
 # Backend root directory (configuration -> core_specs -> src -> backend)
@@ -62,6 +62,8 @@ LIST_ENV_VARIABLES = {"CORS_ALLOWED_ORIGINS"}
 # Secrets: environment variable -> configuration path (never stored in JSON)
 ENV_SECRETS: dict[str, tuple[str, ...]] = {
     "REDIS_PASSWORD": ("redis", "password"),
+    "ABUSE_CH_AUTH_KEY": ("threat_intel", "providers", "urlhaus", "auth_key"),
+    "GOOGLE_SAFE_BROWSING_API_KEY": ("threat_intel", "providers", "google_safe_browsing", "api_key"),
 }
 
 
@@ -242,18 +244,40 @@ class SsrfPolicySettings(_StrictModel):
         return [ipaddress.ip_network(network) for network in self.blocked_networks]
 
 
-class ThreatIntelProviderSettings(_StrictModel):
+class UrlhausSettings(_StrictModel):
     enabled: bool
+    api_url: str = Field(pattern=r"^https://")
+    auth_key: SecretStr | None = None
+
+
+class GoogleSafeBrowsingSettings(_StrictModel):
+    enabled: bool
+    api_url: str = Field(pattern=r"^https://")
+    client_id: str = Field(min_length=1)
+    api_key: SecretStr | None = None
 
 
 class ThreatIntelProvidersSettings(_StrictModel):
-    urlhaus: ThreatIntelProviderSettings
-    google_safe_browsing: ThreatIntelProviderSettings
+    urlhaus: UrlhausSettings
+    google_safe_browsing: GoogleSafeBrowsingSettings
 
 
 class ThreatIntelSettings(_StrictModel):
-    request_timeout_seconds: float = Field(gt=0)
+    request_timeout_seconds: float = Field(gt=0, le=30)
+    cache_ttl_seconds: int = Field(ge=0, le=86400)
+    max_lookups_per_analysis: int = Field(ge=1, le=20)
     providers: ThreatIntelProvidersSettings
+
+
+class RiskScoringSettings(_StrictModel):
+    high_threshold: int = Field(ge=1, le=100)
+    suspicious_threshold: int = Field(ge=1, le=100)
+
+    @model_validator(mode="after")
+    def _ordered(self) -> "RiskScoringSettings":
+        if self.suspicious_threshold >= self.high_threshold:
+            raise ValueError("suspicious_threshold must be lower than high_threshold")
+        return self
 
 
 class WorkerSettings(_StrictModel):
@@ -312,6 +336,7 @@ class AppSettings(_StrictModel):
     queue: QueueSettings
     ssrf_policy: SsrfPolicySettings
     threat_intel: ThreatIntelSettings
+    risk_scoring: RiskScoringSettings
     worker: WorkerSettings
     transports: TransportsSettings
 

@@ -119,7 +119,12 @@ def test_completed_status_response_contains_full_report() -> None:
     assert body["tls"]["expiresAt"] == "2026-11-30T12:00:00Z"
     assert body["page"]["requestsCredentials"] is True
     assert body["indicators"][0]["category"] == "page_behavior"
-    assert body["threatIntel"] == {"matches": [], "sourcesChecked": ["urlhaus"], "checkedAt": "2026-11-30T12:00:00Z"}
+    assert body["threatIntel"] == {
+        "matches": [],
+        "sourcesChecked": ["urlhaus"],
+        "sourcesFailed": [],
+        "checkedAt": "2026-11-30T12:00:00Z",
+    }
     assert body["reportVersion"] == 1
     assert body["completedAt"] == "2026-11-30T12:00:18Z"
     assert "normalizedUrl" not in body

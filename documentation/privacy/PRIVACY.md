@@ -215,6 +215,15 @@ Before integrating a provider, document:
 4. Use hashed or partial-prefix lookup mechanisms where supported.
 5. Send full URLs only when justified and disclosed.
 
+### Integrated providers
+
+| Provider | Default | What is sent | Where the lookup runs | Notes |
+|---|---|---|---|---|
+| URLhaus (abuse.ch) | Enabled (needs `ABUSE_CH_AUTH_KEY`) | Hostnames only, never paths or query strings | Sandbox worker, through the egress proxy | Exact-link matches are found locally by comparing the analyzed URLs with the malware URLs URLhaus returns for each host. abuse.ch receives the lookup together with the service's Auth-Key, not any user identifier. |
+| Google Safe Browsing Lookup API v4 | Disabled | Full URLs (the Lookup API does not hash them) | Sandbox worker, through the egress proxy | Must be disclosed before enabling. Google restricts this API to non-commercial use; commercial deployments need the Web Risk API. Google ends support for v4 on 31 March 2027. |
+
+Lookup results are cached in Redis for `threat_intel.cache_ttl_seconds` (10 minutes by default), keyed by a hash of the looked-up values, and expire automatically. Failed lookups are not cached and are reported in `sourcesFailed`.
+
 ---
 
 ## 8. Screenshots and visible content

@@ -142,14 +142,23 @@
     },
     "threat_intel": {
         "request_timeout_seconds": 5,
+        "cache_ttl_seconds": 600,
+        "max_lookups_per_analysis": 6,
         "providers": {
             "urlhaus": {
-                "enabled": true
+                "enabled": true,
+                "api_url": "https://urlhaus-api.abuse.ch/v1"
             },
             "google_safe_browsing": {
-                "enabled": false
+                "enabled": false,
+                "api_url": "https://safebrowsing.googleapis.com/v4",
+                "client_id": "quisby-rhinestone"
             }
         }
+    },
+    "risk_scoring": {
+        "high_threshold": 60,
+        "suspicious_threshold": 25
     },
     "worker": {
         "egress_proxy_url": null,

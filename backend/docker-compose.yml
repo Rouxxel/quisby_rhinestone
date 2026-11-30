@@ -53,6 +53,9 @@ services:
       REDIS_HOST: redis
       REDIS_PASSWORD: ${REDIS_PASSWORD:?Set REDIS_PASSWORD in backend/.env}
       WORKER_EGRESS_PROXY_URL: http://egress-proxy:3128
+      # Threat-intelligence secrets (optional; missing keys lower report confidence)
+      ABUSE_CH_AUTH_KEY: ${ABUSE_CH_AUTH_KEY:-}
+      GOOGLE_SAFE_BROWSING_API_KEY: ${GOOGLE_SAFE_BROWSING_API_KEY:-}
       LOG_FILE_ENABLED: "false"
     security_opt:
       - no-new-privileges:true

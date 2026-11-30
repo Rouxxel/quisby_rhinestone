@@ -129,16 +129,26 @@ class Indicator(CamelModel):
     message: str = Field(min_length=1)
 
 
+class ThreatIntelScope(StrEnum):
+    """Whether a match concerns the exact link or only the website hosting it."""
+
+    URL = "url"
+    HOST = "host"
+
+
 class ThreatIntelMatch(CamelModel):
     source: str
     type: str
     confidence: Confidence
+    scope: ThreatIntelScope = ThreatIntelScope.URL
+    active: bool | None = None
     reference: str | None = None
 
 
 class ThreatIntelResult(CamelModel):
     matches: list[ThreatIntelMatch] = Field(default_factory=list)
     sources_checked: list[str] = Field(default_factory=list)
+    sources_failed: list[str] = Field(default_factory=list)
     checked_at: Timestamp | None = None
 
 

@@ -2,7 +2,7 @@
 
 REST API for Quisby-Rhinestone. It accepts URLs decoded from QR codes, analyzes them in a disposable remote browser sandbox, and returns temporary, explainable risk reports. The backend stores **no accounts, no scan history, and no durable user data**: analysis state lives only in Redis with short TTLs.
 
-> **Status:** the REST API and the sandbox worker are in place: submitted URLs are analyzed in a disposable Chromium behind an egress proxy, and reports list explainable indicators. Threat-intelligence enrichment and the overall risk score are under development, so reports currently use `riskLevel: "unknown"`.
+> **Status:** the REST API, sandbox worker, threat-intelligence enrichment (URLhaus, optional Google Safe Browsing), and explainable risk scoring are in place.
 
 ## Contents
 
@@ -30,9 +30,10 @@ How one analysis flows:
 1. `POST /api/v1/analyses` validates the URL (syntax, scheme, credentials, ports, blocked hosts, DNS) and enqueues a Dramatiq message containing only the analysis ID.
 2. A worker claims the job with a heartbeat-refreshed lock and marks it `running`.
 3. A fresh Chromium loads the URL through the egress proxy. Every request, including each redirect hop and client-side redirect, is paused via the DevTools `Fetch` domain and checked against the policy; prohibited ones are aborted and counted.
-4. The worker records redirects, final URL and status, TLS details, title, a visible-text excerpt, form/download/permission/popup behavior, and a size-capped JPEG screenshot, then derives indicators.
-5. The report and screenshot are stored in Redis with the report TTL; the browser, profile, and workspace are destroyed.
-6. Navigation problems end the job as `rejected` or `failed` and are never retried. If a worker dies, its lock expires and the job is reported as `failed` (`worker_lost`) instead of staying `running`.
+4. The worker records redirects, final URL and status, TLS details, title, a visible-text excerpt, form/download/permission/popup behavior, and a size-capped JPEG screenshot.
+5. Threat intelligence is consulted for every host the link passed through (URLhaus receives hostnames only). Indicators are derived from the evidence, URL structure, and reputation matches using the shared indicator catalog, and the risk engine combines them into a score, level, confidence, and plain-language summary.
+6. The report and screenshot are stored in Redis with the report TTL; the browser, profile, and workspace are destroyed.
+7. Navigation problems end the job as `rejected` or `failed` and are never retried. If a worker dies, its lock expires and the job is reported as `failed` (`worker_lost`) instead of staying `running`.
 
 See [`documentation/architecture/ARCHITECTURE.md`](../documentation/architecture/ARCHITECTURE.md) for the full design and trust boundaries.
 
@@ -45,15 +46,18 @@ backend/
 │   ├── api_endpoints/
 │   │   ├── dependencies.py              # FastAPI dependency providers
 │   │   └── routers/                     # Thin HTTP routers (health, analyses)
-│   ├── core_specs/configuration/
-│   │   ├── config_file.json             # Centralized, non-secret configuration
-│   │   └── config_loader.py             # Loading, env overrides, Pydantic validation
+│   ├── core_specs/
+│   │   ├── configuration/
+│   │   │   ├── config_file.json         # Centralized, non-secret configuration
+│   │   │   └── config_loader.py         # Loading, env overrides, Pydantic validation
+│   │   └── catalog/
+│   │       └── indicator_catalog.json   # Indicator wording, classification, and scoring weights (shared with mobile)
 │   ├── models/                          # Pydantic schemas, error codes, ephemeral record
 │   ├── resources/
 │   │   ├── cache/                       # Async Redis manager and TTL cache helpers
 │   │   └── state/                       # Ephemeral analysis repository (Redis, TTL-bound)
 │   ├── security/url_policy.py           # URL normalization and destination (SSRF) policy
-│   ├── services/                        # Transport-agnostic analysis service, queue, status publisher
+│   ├── services/                        # Analysis service, queue, status publisher, threat intel, risk scoring
 │   ├── utils/                           # Logger, rate limiter, error handlers, middleware, redaction
 │   └── worker/                          # Dramatiq broker/actor, job runner, browser analyzer, indicators
 ├── docker/
@@ -132,7 +136,8 @@ The merged result is validated at startup by Pydantic models in `config_loader.p
 | `analysis` | Report TTL, request/URL size limits, DNS timeout, redirect and navigation limits, screenshot caps |
 | `queue` | Queue name, retry limit, job lock TTL |
 | `ssrf_policy` | Allowed schemes and ports, blocked hostnames and suffixes, single-label host rule, blocked network ranges |
-| `threat_intel` | Provider toggles and timeouts |
+| `threat_intel` | Request timeout, lookup cache TTL, lookups per analysis, provider toggles and endpoints (keys come from the environment) |
+| `risk_scoring` | Score thresholds for `high` and `suspicious` |
 | `worker` | Egress proxy URL, Chromium sandbox toggle, viewport, user agent, locale, settle time, screenshot quality, text limits, heartbeat interval |
 | `transports` | Reserved settings for a future WebSocket status transport (`enabled` must stay `false` until it exists) |
 
@@ -156,8 +161,17 @@ The merged result is validated at startup by Pydantic models in `config_loader.p
 | `WORKER_EGRESS_PROXY_URL` | `worker.egress_proxy_url` | Deployment |
 | `WORKER_CHROMIUM_SANDBOX` | `worker.chromium_sandbox` | Deployment |
 | `REDIS_PASSWORD` | `redis.password` | Secret |
+| `ABUSE_CH_AUTH_KEY` | `threat_intel.providers.urlhaus.auth_key` | Secret |
+| `GOOGLE_SAFE_BROWSING_API_KEY` | `threat_intel.providers.google_safe_browsing.api_key` | Secret |
 
 Any other variable is ignored by the configuration loader.
+
+### Threat intelligence and risk scoring
+
+- **URLhaus** needs a free abuse.ch Auth-Key from https://auth.abuse.ch/ in `ABUSE_CH_AUTH_KEY`. Only hostnames are sent; exact-link matches are determined locally. Only currently active listings of the exact link are decisive; old reports and reports about shared platforms (many reports on one host, such as code or file hosting) count as weak signals.
+- **Google Safe Browsing** is disabled by default. Enable it with `threat_intel.providers.google_safe_browsing.enabled` and `GOOGLE_SAFE_BROWSING_API_KEY`. It sends full URLs and is limited to non-commercial use by Google's terms.
+- A missing key or an unreachable provider never blocks an analysis; the provider appears in `threatIntel.sourcesFailed` and report confidence is lowered.
+- Indicator wording, severity, confidence, and scoring weights live in [`src/core_specs/catalog/indicator_catalog.json`](src/core_specs/catalog/indicator_catalog.json). Thresholds live in `risk_scoring`. The rating rules are described in [`documentation/architecture/API_SPEC.md`](../documentation/architecture/API_SPEC.md#55-risk-rating).
 
 ## Running with Docker Compose
 

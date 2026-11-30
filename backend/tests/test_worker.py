@@ -118,7 +118,10 @@ async def test_successful_job_stores_report_and_screenshot(repository: AnalysisR
     assert stored.started_at is not None and stored.completed_at is not None
     assert stored.final_url == "https://login.other.test/"
     assert stored.page is not None and stored.page.title == "Sign in"
-    assert stored.risk_level is RiskLevel.UNKNOWN
+    # Password form on a different site after redirects: weighted warning signs, no threat intel configured
+    assert stored.risk_level is RiskLevel.SUSPICIOUS
+    assert stored.risk_score is not None and stored.risk_score >= settings.risk_scoring.suspicious_threshold
+    assert stored.summary is not None and "asks for a password" in stored.summary
     codes = {indicator.code for indicator in stored.indicators}
     assert {"credential_form", "cross_site_redirect", "redirect_chain"} <= codes
     assert stored.screenshot_content_type == "image/jpeg"
@@ -410,7 +413,7 @@ def test_all_indicators_and_ordering() -> None:
         "payment_form",
         "one_time_code_form",
         "cross_origin_form",
-        "download_attempt",
+        "executable_download_attempt",
         "permission_request",
         "popup_attempt",
         "hidden_frames",

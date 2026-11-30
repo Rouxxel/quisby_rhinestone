@@ -417,26 +417,46 @@ GET /api/v1/health
 | `category` | string | yes | `destination`, `transport`, `page_behavior`, `reputation`, or `content` |
 | `severity` | string | yes | `info`, `low`, `medium`, `high` |
 | `confidence` | string | yes | `low`, `medium`, `high` |
-| `message` | string | yes | User-readable explanation |
+| `message` | string | yes | User-readable explanation of what was observed |
+
+Every code, its wording, classification, and scoring weight is defined in the shared indicator catalog [`backend/src/core_specs/catalog/indicator_catalog.json`](../../backend/src/core_specs/catalog/indicator_catalog.json). Clients should use the catalog's `title` and `explanation` for display and must tolerate unknown codes.
 
 ### 5.4 Threat-intelligence result
 
 | Field | Type | Required | Description |
 |---|---|---:|---|
 | `matches` | array | yes | Matching threat-intelligence records |
-| `sourcesChecked` | array | yes | Sources successfully or unsuccessfully consulted |
+| `sourcesChecked` | array | yes | Sources that answered |
+| `sourcesFailed` | array | yes | Enabled sources that were unconfigured, unreachable, or failing |
 | `checkedAt` | timestamp | no | Lookup time |
 
-A match object may include:
+A match object:
 
 ```json
 {
   "source": "urlhaus",
-  "type": "malware_url",
+  "type": "malware_download",
   "confidence": "high",
-  "reference": "optional-provider-reference"
+  "scope": "url",
+  "active": true,
+  "reference": "https://urlhaus.abuse.ch/url/123456/"
 }
 ```
+
+- `scope` is `url` when the exact analyzed link is listed and `host` when only the website has reports.
+- `active` tells whether the report is current (`true`) or historical (`false`).
+- An empty `matches` list is never proof that a link is trustworthy; check `sourcesFailed`.
+
+### 5.5 Risk rating
+
+`riskScore` (0–100), `riskLevel`, and `confidence` are computed deterministically:
+
+- The score is the sum of the catalog weights of the distinct indicators found, plus a bonus when a password, payment, or code form appears on an untrustworthy destination (no HTTPS, invalid certificate, different website, or raw IP address), capped at 100.
+- A currently active listing of the exact link (`known_malicious_url`, `reputation_list_match`) always yields `high`.
+- Otherwise the score maps to `high`, `suspicious`, or `no_major_indicators` using the thresholds in the backend configuration (`risk_scoring`).
+- `confidence` starts at `high` and is lowered when no reputation source answered, the page was too large to analyze fully, or no screenshot could be taken; it is `low` when the page did not load successfully.
+- With `low` confidence and no warning signs the result is `unknown` (with no `riskScore`): an incomplete analysis is never presented as low risk.
+- `summary` names the most important warning signs in plain language and never promises safety.
 
 ---
 

@@ -1,0 +1,239 @@
+{
+    "version": 1,
+    "indicators": {
+        "known_malicious_url": {
+            "category": "reputation",
+            "severity": "high",
+            "confidence": "high",
+            "weight": 90,
+            "title": "Listed as malicious",
+            "message": "This exact link is listed by {source} as distributing malware or phishing.",
+            "explanation": "Threat-intelligence services track links that were observed attacking people. A match means the link was reported and confirmed by that service."
+        },
+        "previously_reported_url": {
+            "category": "reputation",
+            "severity": "low",
+            "confidence": "low",
+            "weight": 15,
+            "title": "Previously reported link",
+            "message": "{source} has an old, no longer active malware report for this exact link.",
+            "explanation": "The link was reported in the past but is not currently known to serve malware. Reports can be outdated or mistaken, so treat this as a reason for caution rather than proof."
+        },
+        "host_serving_malware": {
+            "category": "reputation",
+            "severity": "medium",
+            "confidence": "medium",
+            "weight": 20,
+            "title": "Host currently serving malware",
+            "message": "{source} reports links on this website that are currently serving malware.",
+            "explanation": "Other links on the same website are known to be distributing malware right now. The website may be compromised or used by attackers."
+        },
+        "host_malware_history": {
+            "category": "reputation",
+            "severity": "low",
+            "confidence": "low",
+            "weight": 10,
+            "title": "Past malware reports for this host",
+            "message": "{source} has past, no longer active malware reports for this website.",
+            "explanation": "Large or shared websites (such as file-hosting or code-hosting platforms) often host malicious files uploaded by others. Reports about the website alone do not mean this link is harmful."
+        },
+        "reputation_list_match": {
+            "category": "reputation",
+            "severity": "high",
+            "confidence": "high",
+            "weight": 85,
+            "title": "Flagged by a reputation service",
+            "message": "{source} flags this link as possibly harmful ({threat}).",
+            "explanation": "The link appears on a list of web resources suspected of phishing, malware, or unwanted software."
+        },
+        "credential_form": {
+            "category": "page_behavior",
+            "severity": "high",
+            "confidence": "medium",
+            "weight": 25,
+            "title": "Asks for a password",
+            "message": "The page asks for a password. Only sign in if you independently trust this website.",
+            "explanation": "Fake sign-in pages imitate real services to steal accounts. Open the service yourself instead of signing in from a scanned code."
+        },
+        "payment_form": {
+            "category": "page_behavior",
+            "severity": "high",
+            "confidence": "medium",
+            "weight": 25,
+            "title": "Asks for payment details",
+            "message": "The page appears to ask for payment card or bank details.",
+            "explanation": "QR codes in public places are a common way to send people to fake payment pages, for example for parking or fines."
+        },
+        "one_time_code_form": {
+            "category": "page_behavior",
+            "severity": "medium",
+            "confidence": "medium",
+            "weight": 15,
+            "title": "Asks for a verification code",
+            "message": "The page asks for a verification or one-time code, which attackers use to take over accounts.",
+            "explanation": "Legitimate services do not ask you to type a code you received into a page you reached by scanning a QR code."
+        },
+        "cross_origin_form": {
+            "category": "page_behavior",
+            "severity": "medium",
+            "confidence": "low",
+            "weight": 15,
+            "title": "Form sends data elsewhere",
+            "message": "A form on the page sends its contents to a different website.",
+            "explanation": "Phishing pages often collect what you type and send it to a server controlled by the attacker."
+        },
+        "executable_download_attempt": {
+            "category": "page_behavior",
+            "severity": "high",
+            "confidence": "high",
+            "weight": 45,
+            "title": "Tries to install an app or program",
+            "message": "The page tried to download an installable file ({file_types}). The file was discarded inside the sandbox.",
+            "explanation": "Installing apps or programs from links outside official app stores is a common way to spread malware."
+        },
+        "download_attempt": {
+            "category": "page_behavior",
+            "severity": "medium",
+            "confidence": "high",
+            "weight": 20,
+            "title": "Tries to download a file",
+            "message": "The page tried to download a file ({file_types}). The file was discarded inside the sandbox.",
+            "explanation": "Unexpected downloads can contain malware or lead to further deception."
+        },
+        "permission_request": {
+            "category": "page_behavior",
+            "severity": "medium",
+            "confidence": "high",
+            "weight": 10,
+            "title": "Requests device permissions",
+            "message": "The page requested access to: {permissions}.",
+            "explanation": "Pages that immediately ask for notifications, location, camera, or clipboard access may try to spam or track you."
+        },
+        "popup_attempt": {
+            "category": "page_behavior",
+            "severity": "low",
+            "confidence": "high",
+            "weight": 5,
+            "title": "Opens extra windows",
+            "message": "The page tried to open additional windows or tabs.",
+            "explanation": "Unwanted popups are common on scam and aggressive advertising pages."
+        },
+        "blocked_network_requests": {
+            "category": "destination",
+            "severity": "high",
+            "confidence": "medium",
+            "weight": 30,
+            "title": "Contacts private networks",
+            "message": "The page tried to contact private or otherwise prohibited network addresses; those requests were blocked.",
+            "explanation": "Ordinary websites have no reason to reach devices on a private network. This behavior is typical of attacks against routers and local devices."
+        },
+        "redirect_chain": {
+            "category": "destination",
+            "severity": "low",
+            "confidence": "high",
+            "weight": 5,
+            "title": "Redirects",
+            "message": "The link redirects {hops} before reaching its final destination.",
+            "explanation": "Redirects are common for short links and tracking, but they can also hide where a link really leads."
+        },
+        "cross_site_redirect": {
+            "category": "destination",
+            "severity": "medium",
+            "confidence": "high",
+            "weight": 10,
+            "title": "Ends on a different website",
+            "message": "The link ends up on a different website ({final_host}) than the one it first points to.",
+            "explanation": "Check that the final website is the one you expect before entering any information."
+        },
+        "client_side_redirect": {
+            "category": "destination",
+            "severity": "low",
+            "confidence": "medium",
+            "weight": 5,
+            "title": "Automatically moves on",
+            "message": "The page automatically sent the browser to another address after loading.",
+            "explanation": "Scripts that forward visitors can be used to evade analysis or to hide the real destination."
+        },
+        "excessive_redirects": {
+            "category": "destination",
+            "severity": "medium",
+            "confidence": "high",
+            "weight": 15,
+            "title": "Too many redirects",
+            "message": "The link redirects an unusually large number of times; analysis stopped following it.",
+            "explanation": "Long redirect chains are sometimes used to hide a malicious destination or to evade scanners."
+        },
+        "ip_address_host": {
+            "category": "destination",
+            "severity": "medium",
+            "confidence": "high",
+            "weight": 15,
+            "title": "Uses a numeric address",
+            "message": "The link uses a raw IP address instead of a website name.",
+            "explanation": "Legitimate businesses almost always use a website name. Raw addresses are common in malware distribution."
+        },
+        "punycode_domain": {
+            "category": "destination",
+            "severity": "low",
+            "confidence": "medium",
+            "weight": 10,
+            "title": "Uses special characters in the name",
+            "message": "The website name uses international characters ({host}), which can imitate familiar names.",
+            "explanation": "Characters from other alphabets can look identical to ordinary letters, for example to imitate a bank's website name."
+        },
+        "deep_subdomain": {
+            "category": "destination",
+            "severity": "low",
+            "confidence": "low",
+            "weight": 5,
+            "title": "Unusually long website name",
+            "message": "The website name has many parts ({host}), a pattern sometimes used to imitate trusted names.",
+            "explanation": "Names like bank.example.com.attacker.test put a familiar name at the front while the real owner is at the end."
+        },
+        "insecure_transport": {
+            "category": "transport",
+            "severity": "medium",
+            "confidence": "high",
+            "weight": 10,
+            "title": "Not encrypted",
+            "message": "The final page is not protected by HTTPS, so information sent to it can be read or altered in transit.",
+            "explanation": "Never enter passwords or payment details on a page that does not use HTTPS."
+        },
+        "invalid_certificate": {
+            "category": "transport",
+            "severity": "high",
+            "confidence": "high",
+            "weight": 30,
+            "title": "Invalid security certificate",
+            "message": "The website's security certificate is not valid; browsers would show a security warning.",
+            "explanation": "An invalid certificate means the website's identity could not be verified."
+        },
+        "hidden_frames": {
+            "category": "content",
+            "severity": "low",
+            "confidence": "low",
+            "weight": 5,
+            "title": "Hidden embedded content",
+            "message": "The page contains hidden embedded frames.",
+            "explanation": "Hidden frames can load tracking or malicious content without being visible."
+        },
+        "error_status": {
+            "category": "destination",
+            "severity": "info",
+            "confidence": "high",
+            "weight": 0,
+            "title": "Error response",
+            "message": "The destination answered with HTTP status {status}.",
+            "explanation": "The website returned an error, so its usual content could not be analyzed."
+        },
+        "analysis_truncated": {
+            "category": "content",
+            "severity": "info",
+            "confidence": "high",
+            "weight": 0,
+            "title": "Analysis shortened",
+            "message": "The page was very large; analysis stopped loading additional content.",
+            "explanation": "Only part of the page was analyzed, which lowers the confidence of this report."
+        }
+    }
+}
