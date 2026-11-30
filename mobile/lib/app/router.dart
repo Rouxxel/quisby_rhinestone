@@ -1,0 +1,37 @@
+import 'package:go_router/go_router.dart';
+import 'package:quisby_rhinestone/features/history/history_screen.dart';
+import 'package:quisby_rhinestone/features/scanner/scanner_screen.dart';
+import 'package:quisby_rhinestone/features/settings/settings_screen.dart';
+import 'package:quisby_rhinestone/features/storage_management/data_storage_screen.dart';
+
+/// Route paths used across the app.
+abstract final class AppRoutes {
+  static const scanner = '/';
+  static const history = '/history';
+  static const settings = '/settings';
+  static const dataStorage = '/settings/data-storage';
+}
+
+GoRouter buildRouter({String initialLocation = AppRoutes.scanner}) => GoRouter(
+  initialLocation: initialLocation,
+  routes: [
+    GoRoute(
+      path: AppRoutes.scanner,
+      builder: (context, state) => const ScannerScreen(),
+    ),
+    GoRoute(
+      path: AppRoutes.history,
+      builder: (context, state) => const HistoryScreen(),
+    ),
+    GoRoute(
+      path: AppRoutes.settings,
+      builder: (context, state) => const SettingsScreen(),
+      routes: [
+        GoRoute(
+          path: 'data-storage',
+          builder: (context, state) => const DataStorageScreen(),
+        ),
+      ],
+    ),
+  ],
+);

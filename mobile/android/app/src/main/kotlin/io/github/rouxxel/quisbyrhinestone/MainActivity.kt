@@ -1,4 +1,4 @@
-package com.example.quisby_rhinestone
+package io.github.rouxxel.quisbyrhinestone
 
 import io.flutter.embedding.android.FlutterActivity
 
