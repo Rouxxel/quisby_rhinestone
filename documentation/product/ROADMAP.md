@@ -59,7 +59,7 @@ Establish clear implementation constraints and a maintainable repository layout.
 
 ### Engineering tasks
 
-- Decide final backend folder name.
+- Use `backend/` as the backend folder name.
 - Repair backend dependency packaging.
 - Establish lint/test/build commands.
 - Establish branch and CI expectations.

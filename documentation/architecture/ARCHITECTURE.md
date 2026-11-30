@@ -277,7 +277,7 @@ backend/
 └── tests/
 ```
 
-The exact folder naming can be adapted to the existing template, but the separation of concerns should remain.
+The exact folder naming may follow the existing `backend/` layout (for example `src/api_endpoints/` and `src/core_specs/configuration/` with its centralized JSON configuration), but the separation of concerns should remain.
 
 ### 4.3 Control-plane trust assumptions
 
