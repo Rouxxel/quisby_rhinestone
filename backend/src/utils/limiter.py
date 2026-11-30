@@ -3,17 +3,17 @@
 ### Limiter element file
 ###
 ### @file limiter.py
-### @Sebastian Russo
-### @date: 2025
+### @author Sebastian Russo
+### @date 2025
 #############################################################################
 
-This module contains the element to limit the number of requests per minute to
-the endpoints in the server
+Shared SlowAPI limiter. Per-endpoint limits come from the centralized JSON
+configuration (``endpoints.<name>.request_limit`` / ``unit_of_time_for_limit``).
 """
 
-#Third party libraries
+# Third-party imports
 from slowapi import Limiter
 from slowapi.util import get_remote_address
 
-#Shared rate limiter instance
+# Shared rate limiter instance keyed by client address
 limiter = Limiter(key_func=get_remote_address)

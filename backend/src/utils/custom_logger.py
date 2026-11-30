@@ -7,117 +7,91 @@
 ### @date 2025
 #############################################################################
 
-This module initializes a custom logger to handle log messages for the other modules.
+This module initializes the shared application logger using the centralized
+logging configuration (level, directory, file name, file logging toggle).
 """
 
-#Native imports
-import os
+# Native imports
+import datetime
 import logging
 import sys
-import datetime
+import time
+from pathlib import Path
 
-#Other files imports
-from src.core_specs.configuration.config_loader import config_loader
+# Other files imports
+from src.core_specs.configuration.config_loader import LoggingSettings, settings
 
-# --- CONFIGURATION AREA ---
-#Map config string levels to logging module levels
+"""CONFIGURATION-----------------------------------------------------------"""
+# Map configuration level names to logging module levels
 LOG_LEVELS = {
     "critical": logging.CRITICAL,
     "error": logging.ERROR,
     "warning": logging.WARNING,
     "info": logging.INFO,
     "debug": logging.DEBUG,
-    "notset": logging.NOTSET
+    "notset": logging.NOTSET,
 }
-LOG_FILE_NAME = config_loader["logging"]["log_file_name"]
-LOG_LEVEL_STR = config_loader["logging"]["logging_level"]
-LOG_DIRECTORY = config_loader["logging"]["dir_name"]
 
-#Get log level string
-log_level = LOG_LEVELS.get(LOG_LEVEL_STR.lower(), logging.INFO)
-
-# --- Log basic configuration and formatting ---
-log_handler = logging.getLogger(LOG_FILE_NAME)
-log_handler.setLevel(log_level)
-
-# --- Logger formatter ---
-log_format = logging.Formatter(
-    fmt="%(asctime)s %(msecs)03dZ | %(levelname)s | %(message)s",
-    datefmt="%Y-%m-%d %H:%M:%S"
+LOG_FORMAT = logging.Formatter(
+    fmt="%(asctime)s.%(msecs)03dZ | %(levelname)s | %(message)s",
+    datefmt="%Y-%m-%dT%H:%M:%S",
 )
+# Timestamps are emitted in UTC to match the trailing "Z"
+LOG_FORMAT.converter = time.gmtime
 
-# --- File handler initialization ---
-file_handler = None
-log_file = None
 
-try:
-    #Create folder
-    log_directory = LOG_DIRECTORY
-    os.makedirs(log_directory, exist_ok=True)
-    
-    #Create log file
-    log_file = os.path.join(
-                        log_directory, 
-                        datetime.datetime.now().strftime(
-                            f"{LOG_FILE_NAME}_%Y-%m-%dT%H-%M-%S.log"))
-    
-    file_handler = logging.FileHandler(log_file)
-    file_handler.setFormatter(log_format)
-except OSError as e:
-    sys.stderr.write(f"ERROR: Failed to create log file at '{log_file}': {e}\n")
-    sys.stderr.write("Continuing with console-only logging.\n")
-    file_handler = None
-except Exception as e:
-    sys.stderr.write(f"ERROR: Unexpected error during log file initialization: {e}\n")
-    sys.stderr.write("Continuing with console-only logging.\n")
-    file_handler = None
+"""METHODS-----------------------------------------------------------"""
 
-#Console handler to logs
-console_handler = logging.StreamHandler(sys.stdout)
-console_handler.setFormatter(log_format)
 
-#Final log handler
-if not log_handler.hasHandlers():
-    if file_handler is not None:
-        log_handler.addHandler(file_handler)
-    log_handler.addHandler(console_handler)
-
-log_handler.info("REST API Template server starting")
-if log_file:
-    log_handler.warning(f"Current working directory: {os.getcwd()}, Logs are written to "
-                        f"'{log_file}'")
-else:
-    log_handler.warning(f"Current working directory: {os.getcwd()}, File logging "
-                        f"unavailable - console only")
-
-# --- Shutdown function ---
-def shutdown_logger():
+def build_logger(logging_settings: LoggingSettings) -> tuple[logging.Logger, Path | None]:
     """
-    Properly closes and flushes all log handlers.
-    Call this before application exit to ensure all logs are written.
-    (Optional: Python's garbage collection will handle it, but explicit is better.)
+    Create the application logger with console and optional file handlers.
+
+    Parameters:
+        logging_settings (LoggingSettings): Validated logging configuration.
+
+    Returns:
+        tuple: The configured logger and the log file path (``None`` if file
+        logging is disabled or unavailable).
     """
-    try:
-        for handler in log_handler.handlers[:]:
-            try:
-                handler.flush()
-                handler.close()
-                log_handler.removeHandler(handler)
-            except Exception as e:
-                sys.stderr.write(f"Error closing log handler: {e}\n")
-    except Exception as e:
-        sys.stderr.write(f"Error during logger shutdown: {e}\n")
+    logger = logging.getLogger(logging_settings.log_file_name)
+    logger.setLevel(LOG_LEVELS[logging_settings.logging_level])
+    logger.propagate = False
 
-#Example usage
-"""
-from src.utils.custom_logger import log_handler
+    if logger.handlers:
+        return logger, None
 
-log_handler.debug("Debug message")
-log_handler.info("Info message")
-log_handler.warning("Warning message")
-log_handler.error("Error message")
-log_handler.critical("Critical message")
+    console_handler = logging.StreamHandler(sys.stdout)
+    console_handler.setFormatter(LOG_FORMAT)
+    logger.addHandler(console_handler)
 
-# Call before program exit (optional):
-# shutdown_logger()
-"""
+    log_file: Path | None = None
+    if logging_settings.file_logging_enabled:
+        try:
+            directory = logging_settings.directory
+            directory.mkdir(parents=True, exist_ok=True)
+            timestamp = datetime.datetime.now(datetime.UTC).strftime("%Y-%m-%dT%H-%M-%S")
+            log_file = directory / f"{logging_settings.log_file_name}_{timestamp}.log"
+            file_handler = logging.FileHandler(log_file, encoding="utf-8")
+            file_handler.setFormatter(LOG_FORMAT)
+            logger.addHandler(file_handler)
+        except OSError as exc:
+            sys.stderr.write(f"ERROR: Failed to create log file in '{logging_settings.dir_name}': {exc}\n")
+            sys.stderr.write("Continuing with console-only logging.\n")
+            log_file = None
+    return logger, log_file
+
+
+def shutdown_logger() -> None:
+    """Flush and close all handlers of the application logger."""
+    for handler in log_handler.handlers[:]:
+        try:
+            handler.flush()
+            handler.close()
+        finally:
+            log_handler.removeHandler(handler)
+
+
+"""VARIABLES-----------------------------------------------------------"""
+# Shared application logger
+log_handler, LOG_FILE = build_logger(settings.logging)

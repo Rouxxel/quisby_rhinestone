@@ -7,46 +7,342 @@
 ### @date 2025
 #############################################################################
 
-This module loads configuration data from a JSON file.
-It reads the file, parses JSON, and instantiates variables
-for other modules to access essential settings.
-"""
-#Native imports
-import json
-import sys
+Loads and validates the centralized backend configuration.
 
-"""METHOD-----------------------------------------------------------"""
-def read_data_from_config_json(file_path: str, exit_on_error: bool = True) -> dict:
+Precedence, from lowest to highest:
+    1. ``config_file.json`` (single source of all non-secret configuration)
+    2. Whitelisted environment-variable overrides for deployment values
+       (see ``ENV_OVERRIDES``)
+    3. Secrets, which are read from the environment only (see ``ENV_SECRETS``)
+
+The merged result is validated by the ``AppSettings`` Pydantic model. Invalid
+configuration fails fast at startup instead of surfacing at request time.
+"""
+
+# Native imports
+import ipaddress
+import json
+import os
+import sys
+from collections.abc import Mapping
+from pathlib import Path
+from typing import Any, Literal
+
+# Third-party imports
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, ValidationError, field_validator
+
+"""PATHS-----------------------------------------------------------"""
+# Backend root directory (configuration -> core_specs -> src -> backend)
+BACKEND_ROOT = Path(__file__).resolve().parents[3]
+
+# Configuration file lives beside this module, independent of the working directory
+CONFIG_FILE_PATH = Path(__file__).resolve().parent / "config_file.json"
+
+"""ENVIRONMENT MAPPINGS-----------------------------------------------------------"""
+# Deployment overrides: environment variable -> configuration path
+ENV_OVERRIDES: dict[str, tuple[str, ...]] = {
+    "SERVER_PORT": ("network", "server_port"),
+    "HOST": ("network", "host"),
+    "WORKERS": ("network", "workers"),
+    "RELOAD": ("network", "reload"),
+    "LOG_LEVEL": ("logging", "logging_level"),
+    "LOG_FILE_ENABLED": ("logging", "file_logging_enabled"),
+    "REDIS_ENABLED": ("redis", "enabled"),
+    "REDIS_HOST": ("redis", "host"),
+    "REDIS_PORT": ("redis", "port"),
+    "REDIS_DB": ("redis", "db"),
+    "CORS_ALLOWED_ORIGINS": ("cors", "allowed_origins"),
+}
+
+# Environment variables whose values are lists (comma-separated)
+LIST_ENV_VARIABLES = {"CORS_ALLOWED_ORIGINS"}
+
+# Secrets: environment variable -> configuration path (never stored in JSON)
+ENV_SECRETS: dict[str, tuple[str, ...]] = {
+    "REDIS_PASSWORD": ("redis", "password"),
+}
+
+
+class ConfigurationError(Exception):
+    """Raised when the configuration cannot be read, parsed, or validated."""
+
+
+"""MODELS-----------------------------------------------------------"""
+
+
+class _StrictModel(BaseModel):
+    """Base model rejecting unknown keys so configuration typos fail loudly."""
+
+    model_config = ConfigDict(extra="forbid")
+
+
+class AppInfoSettings(_StrictModel):
+    title: str = Field(min_length=1)
+    version: str = Field(min_length=1)
+    description: str = Field(min_length=1)
+
+
+class LoggingSettings(_StrictModel):
+    logging_level: Literal["critical", "error", "warning", "info", "debug", "notset"]
+    dir_name: str = Field(min_length=1)
+    log_file_name: str = Field(min_length=1)
+    file_logging_enabled: bool = True
+
+    @field_validator("logging_level", mode="before")
+    @classmethod
+    def _lowercase_level(cls, value: Any) -> Any:
+        return value.strip().lower() if isinstance(value, str) else value
+
+    @property
+    def directory(self) -> Path:
+        """Log directory resolved against the backend root when relative."""
+        path = Path(self.dir_name)
+        return path if path.is_absolute() else BACKEND_ROOT / path
+
+
+class NetworkSettings(_StrictModel):
+    uvicorn_app_reference: str = Field(min_length=1)
+    server_port: int = Field(ge=1, le=65535)
+    host: str = Field(min_length=1)
+    reload: bool
+    workers: int = Field(ge=1)
+    proxy_headers: bool
+
+
+class CorsSettings(_StrictModel):
+    allowed_origins: list[str]
+    allowed_methods: list[str]
+    allowed_headers: list[str]
+    allow_credentials: bool
+
+    @field_validator("allowed_origins")
+    @classmethod
+    def _strip_origins(cls, value: list[str]) -> list[str]:
+        origins = [origin.strip() for origin in value if origin.strip()]
+        if "*" in origins:
+            raise ValueError("wildcard origins are not allowed; list explicit origins")
+        return origins
+
+
+class RedisSettings(_StrictModel):
+    enabled: bool
+    host: str = Field(min_length=1)
+    port: int = Field(ge=1, le=65535)
+    db: int = Field(ge=0)
+    socket_timeout_seconds: float = Field(gt=0)
+    password: SecretStr | None = None
+
+
+class EndpointSettings(_StrictModel):
+    request_limit: int = Field(ge=1)
+    unit_of_time_for_limit: Literal["second", "minute", "hour", "day"]
+    endpoint_prefix: str
+    endpoint_tag: str = Field(min_length=1)
+    endpoint_route: str = Field(min_length=1)
+
+    @field_validator("endpoint_prefix")
+    @classmethod
+    def _prefix_format(cls, value: str) -> str:
+        if value and (not value.startswith("/") or value.endswith("/")):
+            raise ValueError("endpoint_prefix must start with '/' and must not end with '/'")
+        return value
+
+    @field_validator("endpoint_route")
+    @classmethod
+    def _route_format(cls, value: str) -> str:
+        if not value.startswith("/"):
+            raise ValueError("endpoint_route must start with '/'")
+        return value
+
+    @property
+    def rate_limit(self) -> str:
+        """Rate-limit expression understood by SlowAPI, e.g. ``"30/minute"``."""
+        return f"{self.request_limit}/{self.unit_of_time_for_limit}"
+
+    @property
+    def full_path(self) -> str:
+        """Complete URL path (prefix + route)."""
+        return f"{self.endpoint_prefix}{self.endpoint_route}"
+
+
+class EndpointsSettings(_StrictModel):
+    health: EndpointSettings
+    create_analysis: EndpointSettings
+    get_analysis: EndpointSettings
+    get_analysis_screenshot: EndpointSettings
+
+
+class AnalysisSettings(_StrictModel):
+    report_ttl_seconds: int = Field(ge=60)
+    max_request_body_bytes: int = Field(ge=256)
+    max_url_length: int = Field(ge=16)
+    max_redirects: int = Field(ge=0, le=50)
+    navigation_timeout_seconds: int = Field(ge=1)
+    max_response_bytes: int = Field(ge=1024)
+    screenshot_max_bytes: int = Field(ge=1024)
+    screenshot_max_width: int = Field(ge=100)
+    screenshot_max_height: int = Field(ge=100)
+
+
+class QueueSettings(_StrictModel):
+    analysis_queue_name: str = Field(min_length=1)
+    max_retries: int = Field(ge=0, le=5)
+    job_lock_ttl_seconds: int = Field(ge=1)
+
+
+class SsrfPolicySettings(_StrictModel):
+    allowed_schemes: list[Literal["http", "https"]] = Field(min_length=1)
+    allowed_ports: list[int] = Field(min_length=1)
+    blocked_hostnames: list[str]
+    blocked_networks: list[str]
+
+    @field_validator("allowed_ports")
+    @classmethod
+    def _valid_ports(cls, value: list[int]) -> list[int]:
+        for port in value:
+            if not 1 <= port <= 65535:
+                raise ValueError(f"invalid port {port}")
+        return value
+
+    @field_validator("blocked_hostnames")
+    @classmethod
+    def _normalize_hostnames(cls, value: list[str]) -> list[str]:
+        return [hostname.strip().lower().rstrip(".") for hostname in value]
+
+    @field_validator("blocked_networks")
+    @classmethod
+    def _valid_networks(cls, value: list[str]) -> list[str]:
+        for network in value:
+            try:
+                ipaddress.ip_network(network, strict=True)
+            except ValueError as exc:
+                raise ValueError(f"invalid network '{network}': {exc}") from exc
+        return value
+
+    @property
+    def networks(self) -> list[ipaddress.IPv4Network | ipaddress.IPv6Network]:
+        """Blocked networks parsed into ``ipaddress`` objects."""
+        return [ipaddress.ip_network(network) for network in self.blocked_networks]
+
+
+class ThreatIntelProviderSettings(_StrictModel):
+    enabled: bool
+
+
+class ThreatIntelProvidersSettings(_StrictModel):
+    urlhaus: ThreatIntelProviderSettings
+    google_safe_browsing: ThreatIntelProviderSettings
+
+
+class ThreatIntelSettings(_StrictModel):
+    request_timeout_seconds: float = Field(gt=0)
+    providers: ThreatIntelProvidersSettings
+
+
+class AppSettings(_StrictModel):
+    """Validated, fully merged backend configuration."""
+
+    app: AppInfoSettings
+    logging: LoggingSettings
+    network: NetworkSettings
+    cors: CorsSettings
+    redis: RedisSettings
+    endpoints: EndpointsSettings
+    analysis: AnalysisSettings
+    queue: QueueSettings
+    ssrf_policy: SsrfPolicySettings
+    threat_intel: ThreatIntelSettings
+
+
+"""METHODS-----------------------------------------------------------"""
+
+
+def read_config_json(file_path: Path) -> dict[str, Any]:
     """
-    Reads data from a JSON configuration file.
+    Read and parse the JSON configuration file.
 
     Parameters:
-        file_path (str): Path to the JSON config file.
-        exit_on_error (bool): Whether to exit on error or return None.
+        file_path (Path): Path to the JSON configuration file.
 
     Returns:
-        dict: Parsed JSON configuration data.
+        dict: Parsed configuration data.
+
+    Raises:
+        ConfigurationError: If the file is missing, unreadable, or not a JSON object.
     """
     try:
-        with open(file_path, "r", encoding="utf-8") as file:
-            config_data = json.load(file)
-        return config_data
-    except FileNotFoundError:
-        print(f"ERROR: Config file not found: {file_path}")
-        if exit_on_error:
-            sys.exit(1)
-        else:
-            return None
-    except json.JSONDecodeError:
-        print(f"ERROR: Failed to parse JSON config file: {file_path}")
-        if exit_on_error:
-            sys.exit(1)
-        else:
-            return None
+        data = json.loads(Path(file_path).read_text(encoding="utf-8"))
+    except FileNotFoundError as exc:
+        raise ConfigurationError(f"Configuration file not found: {file_path}") from exc
+    except json.JSONDecodeError as exc:
+        raise ConfigurationError(f"Configuration file is not valid JSON: {file_path} ({exc})") from exc
+    except OSError as exc:
+        raise ConfigurationError(f"Configuration file could not be read: {file_path} ({exc})") from exc
+    if not isinstance(data, dict):
+        raise ConfigurationError(f"Configuration root must be a JSON object: {file_path}")
+    return data
+
+
+def _set_path(data: dict[str, Any], path: tuple[str, ...], value: Any) -> None:
+    node = data
+    for key in path[:-1]:
+        node = node.setdefault(key, {})
+    node[path[-1]] = value
+
+
+def apply_environment(data: dict[str, Any], environ: Mapping[str, str]) -> dict[str, Any]:
+    """
+    Apply whitelisted environment overrides and secrets on top of JSON data.
+
+    Parameters:
+        data (dict): Configuration loaded from JSON (modified in place).
+        environ (Mapping): Environment variables to read from.
+
+    Returns:
+        dict: The merged configuration data.
+    """
+    for variable, path in ENV_OVERRIDES.items():
+        raw = environ.get(variable)
+        if raw is None or raw.strip() == "":
+            continue
+        value: Any = [item.strip() for item in raw.split(",")] if variable in LIST_ENV_VARIABLES else raw.strip()
+        _set_path(data, path, value)
+
+    for variable, path in ENV_SECRETS.items():
+        raw = environ.get(variable)
+        if raw:
+            _set_path(data, path, raw)
+    return data
+
+
+def load_settings(
+    config_path: Path = CONFIG_FILE_PATH,
+    environ: Mapping[str, str] | None = None,
+) -> AppSettings:
+    """
+    Load, merge, and validate the backend configuration.
+
+    Parameters:
+        config_path (Path): JSON configuration file to read.
+        environ (Mapping | None): Environment to apply; defaults to ``os.environ``.
+
+    Returns:
+        AppSettings: Validated configuration.
+
+    Raises:
+        ConfigurationError: If reading, parsing, or validation fails.
+    """
+    data = apply_environment(read_config_json(config_path), os.environ if environ is None else environ)
+    try:
+        return AppSettings.model_validate(data)
+    except ValidationError as exc:
+        raise ConfigurationError(f"Invalid configuration in {config_path}:\n{exc}") from exc
+
 
 """VARIABLES-----------------------------------------------------------"""
-#Path to your config JSON file
-CONFIG_FILE_PATH = "src/core_specs/configuration/config_file.json" #Put file beside this one
-
-#Load the entire configuration data, the one to be used
-config_loader = read_data_from_config_json(CONFIG_FILE_PATH, exit_on_error=True)
+# Validated configuration used by the rest of the backend (fails fast on error)
+try:
+    settings = load_settings()
+except ConfigurationError as config_error:
+    sys.stderr.write(f"FATAL: {config_error}\n")
+    raise SystemExit(1) from config_error

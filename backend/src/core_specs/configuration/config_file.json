@@ -1,49 +1,133 @@
 {
-    "defaults":{
-        "general_data_path":"src/core_specs/data/general_data.json"
-    },
-    
-    "logging":{
-        "logging_level":"debug",
-        "dir_name":"logs",
-        "log_file_name":"x_bcknd"
-    },
-    "email_validation":{
-        "allowed_providers":["gmail","outlook","yahoo","hotmail","icloud","protonmail","aol","zoho","gmx","mail"],
-        "allowed_tlds":["com", "org", "net", "co", "io", "edu", "gov"]
+    "app": {
+        "title": "Quisby-Rhinestone API",
+        "version": "0.1.0",
+        "description": "Analyzes URLs decoded from QR codes inside a disposable remote browser sandbox and returns temporary, explainable risk reports. Stores no accounts and no scan history."
     },
 
-    "network":{
+    "logging": {
+        "logging_level": "info",
+        "dir_name": "logs",
+        "log_file_name": "quisby_rhinestone_api",
+        "file_logging_enabled": true
+    },
+
+    "network": {
         "uvicorn_app_reference": "main:app",
-        "server_port":8000,
+        "server_port": 8000,
         "host": "0.0.0.0",
         "reload": false,
         "workers": 1,
         "proxy_headers": true
     },
 
+    "cors": {
+        "allowed_origins": [],
+        "allowed_methods": ["GET", "POST"],
+        "allowed_headers": ["Content-Type"],
+        "allow_credentials": false
+    },
+
+    "redis": {
+        "enabled": true,
+        "host": "localhost",
+        "port": 6379,
+        "db": 0,
+        "socket_timeout_seconds": 5
+    },
+
     "endpoints": {
-        "root_directory_endpoint":{
-            "request_limit":25,
-            "unit_of_time_for_limit":"m",
-            "endpoint_prefix": "",
-            "endpoint_tag":"root",
-            "endpoint_route": "/"
+        "health": {
+            "request_limit": 30,
+            "unit_of_time_for_limit": "minute",
+            "endpoint_prefix": "/api/v1",
+            "endpoint_tag": "health",
+            "endpoint_route": "/health"
         },
-        
-        "example_endpoint_1": {
-            "request_limit": 3,
-            "unit_of_time_for_limit": "m",
-            "endpoint_prefix": "/subsection",
-            "endpoint_tag": "tag_name",
-            "endpoint_route": "/endpoint_name"
+        "create_analysis": {
+            "request_limit": 10,
+            "unit_of_time_for_limit": "minute",
+            "endpoint_prefix": "/api/v1",
+            "endpoint_tag": "analyses",
+            "endpoint_route": "/analyses"
         },
-        "example_endpoint_2": {
-            "request_limit": 5,
-            "unit_of_time_for_limit": "m",
-            "endpoint_prefix": "/subsection",
-            "endpoint_tag": "tag_name",
-            "endpoint_route": "/items/{item_id}"
+        "get_analysis": {
+            "request_limit": 120,
+            "unit_of_time_for_limit": "minute",
+            "endpoint_prefix": "/api/v1",
+            "endpoint_tag": "analyses",
+            "endpoint_route": "/analyses/{analysis_id}"
+        },
+        "get_analysis_screenshot": {
+            "request_limit": 30,
+            "unit_of_time_for_limit": "minute",
+            "endpoint_prefix": "/api/v1",
+            "endpoint_tag": "analyses",
+            "endpoint_route": "/analyses/{analysis_id}/screenshot"
+        }
+    },
+
+    "analysis": {
+        "report_ttl_seconds": 1800,
+        "max_request_body_bytes": 8192,
+        "max_url_length": 2048,
+        "max_redirects": 10,
+        "navigation_timeout_seconds": 30,
+        "max_response_bytes": 10485760,
+        "screenshot_max_bytes": 1048576,
+        "screenshot_max_width": 1280,
+        "screenshot_max_height": 2400
+    },
+
+    "queue": {
+        "analysis_queue_name": "url_analysis",
+        "max_retries": 1,
+        "job_lock_ttl_seconds": 60
+    },
+
+    "ssrf_policy": {
+        "allowed_schemes": ["http", "https"],
+        "allowed_ports": [80, 443],
+        "blocked_hostnames": ["localhost", "metadata.google.internal", "metadata"],
+        "blocked_networks": [
+            "0.0.0.0/8",
+            "10.0.0.0/8",
+            "100.64.0.0/10",
+            "127.0.0.0/8",
+            "169.254.0.0/16",
+            "172.16.0.0/12",
+            "192.0.0.0/24",
+            "192.0.2.0/24",
+            "192.88.99.0/24",
+            "192.168.0.0/16",
+            "198.18.0.0/15",
+            "198.51.100.0/24",
+            "203.0.113.0/24",
+            "224.0.0.0/4",
+            "240.0.0.0/4",
+            "255.255.255.255/32",
+            "::/128",
+            "::1/128",
+            "::ffff:0:0/96",
+            "64:ff9b::/96",
+            "100::/64",
+            "2001::/23",
+            "2001:db8::/32",
+            "fc00::/7",
+            "fe80::/10",
+            "ff00::/8"
+        ]
+    },
+
+    "threat_intel": {
+        "request_timeout_seconds": 5,
+        "providers": {
+            "urlhaus": {
+                "enabled": true
+            },
+            "google_safe_browsing": {
+                "enabled": false
+            }
         }
     }
 }

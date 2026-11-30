@@ -7,84 +7,86 @@
 ### @date 2025
 #############################################################################
 
-This module initializes the FastAPI backend locally for development.
-It sets up routers, custom logger, rate limiter, and loads environment variables.
+Entry point of the Quisby-Rhinestone API. It builds the FastAPI application,
+registers routers and the rate limiter, manages the Redis lifecycle, and
+starts Uvicorn with the centralized network configuration when executed
+directly.
 """
 
-#Native imports
-import os
-from contextlib import asynccontextmanager
-
-#Third-party imports
-import uvicorn
-from fastapi import FastAPI
-from slowapi.errors import RateLimitExceeded
+# Third-party imports
 from dotenv import load_dotenv
+
+# Environment variables must be loaded before the configuration is imported
 load_dotenv()
 
-#Other files imports
-from src.utils.request_limiter import rate_limit_handler
-from src.utils.custom_logger import log_handler
-from src.utils.limiter import limiter
+# Native imports
+from collections.abc import AsyncIterator  # noqa: E402
+from contextlib import asynccontextmanager  # noqa: E402
 
-#Json files
-from src.core_specs.configuration.config_loader import config_loader
-from src.core_specs.data.data_loader import data_loader
+# Third-party imports
+import uvicorn  # noqa: E402
+from fastapi import FastAPI  # noqa: E402
+from slowapi.errors import RateLimitExceeded  # noqa: E402
 
-#Resources imports
-from src.resources.cache.redis_client import close_redis
+# Other files imports
+from src.api_endpoints.routers.health_router import router as health_router  # noqa: E402
+from src.core_specs.configuration.config_loader import settings  # noqa: E402
+from src.resources.cache.redis_client import redis_manager  # noqa: E402
+from src.utils.custom_logger import LOG_FILE, log_handler  # noqa: E402
+from src.utils.limiter import limiter  # noqa: E402
+from src.utils.request_limiter import rate_limit_handler  # noqa: E402
 
-#Endpoints imports
-from src.api_endpoints.root_endpoint import router as root_router
-from src.api_endpoints.routers.specific_router_group_1.example_router import router as example_router_1
-from src.api_endpoints.routers.specific_router_group_2.example_router import router as example_router_2
+"""LIFESPAN-----------------------------------------------------------"""
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    """Connect shared resources on startup and release them on shutdown."""
+    log_handler.info("%s %s starting", settings.app.title, settings.app.version)
+    if LOG_FILE is not None:
+        log_handler.info("Writing logs to %s", LOG_FILE)
+    await redis_manager.connect()
+    yield
+    await redis_manager.close()
+    log_handler.info("%s shutting down", settings.app.title)
+
 
 """API APP-----------------------------------------------------------"""
-#Lifespan event manager (startup and shutdown)
-@asynccontextmanager
-async def lifespan(app: FastAPI):
-    port = config_loader["network"]["server_port"]
-    log_handler.info(f"REST API Template server starting on port {port}")
-    yield
-    close_redis()
-    log_handler.info("REST API Template server shutting down")
 
-#Create FastAPI app
-app = FastAPI(
-    lifespan=lifespan, 
-    title=os.getenv("API_TITLE", "REST API Template"),
-    version=os.getenv("API_VERSION", "1.0.0"),
-    description=os.getenv("API_DESCRIPTION", "A template for building REST APIs with FastAPI")
-)
 
-"""VARIOUS-----------------------------------------------------------"""
-#Setup rate limiter
-app.state.limiter = limiter
+def create_app() -> FastAPI:
+    """
+    Build the FastAPI application.
 
-#Add global exception handler for rate limits
-app.add_exception_handler(RateLimitExceeded, rate_limit_handler)
-
-"""Routers-----------------------------------------------------------"""
-#Root
-app.include_router(root_router)
-
-#Example router (see src/api_endpoints/routers/specific_router_group/example_router.py)
-app.include_router(example_router_1)
-app.include_router(example_router_2)
-
-"""Start server-----------------------------------------------------------"""
-if __name__ == "__main__":
-    port = config_loader["network"]["server_port"]
-    
-    uvicorn.run(
-        config_loader["network"]["uvicorn_app_reference"],
-        host=config_loader["network"]["host"],
-        port=config_loader["network"]["server_port"],
-        reload=config_loader["network"]["reload"],
-        workers=config_loader["network"]["workers"],
-        proxy_headers=config_loader["network"]["proxy_headers"]
+    Returns:
+        FastAPI: Configured application instance.
+    """
+    application = FastAPI(
+        lifespan=lifespan,
+        title=settings.app.title,
+        version=settings.app.version,
+        description=settings.app.description,
     )
-    
-    log_handler(f"Loaded configuration: \n {config_loader}")
-    log_handler(f"Loaded data: \n {data_loader}")
-    #available at: http://127.0.0.1:8000/docs
+
+    # Rate limiting
+    application.state.limiter = limiter
+    application.add_exception_handler(RateLimitExceeded, rate_limit_handler)
+
+    # Routers
+    application.include_router(health_router)
+    return application
+
+
+app = create_app()
+
+
+"""START SERVER-----------------------------------------------------------"""
+if __name__ == "__main__":
+    uvicorn.run(
+        settings.network.uvicorn_app_reference,
+        host=settings.network.host,
+        port=settings.network.server_port,
+        reload=settings.network.reload,
+        workers=settings.network.workers,
+        proxy_headers=settings.network.proxy_headers,
+    )

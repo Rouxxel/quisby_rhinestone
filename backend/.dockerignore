@@ -1,68 +1,47 @@
-# Python cache files
-__pycache__/
-*.pyc
-*.py[cod]
-*$py.class
-*.so
+# The image copies only main.py, src/, and requirements.txt explicitly.
+# These rules additionally guarantee secrets and local artifacts never enter the build context.
 
-# Virtual environments
+# Environment files and secrets (only .env.example may be included)
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Python caches and virtual environments
+__pycache__/
+*.py[cod]
+.venv/
 venv/
 env/
-.env/
-.venv/
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/
+.pytest_tmp/
+.coverage
+coverage.xml
+htmlcov/
 
-# Environment files (keep .env for template)
-.env.local
-.env.production
-.env.development
-
-# OS files
-.DS_Store
-Thumbs.db
-
-# Git
-.git/
-.gitignore
-.gitattributes
-
-# Docker files
-DOCKERFILE
-.dockerignore
-docker-compose.yml
-docker-compose.*.yml
-
-# IDE/Editor files
-.vscode/
-.idea/
-*.swp
-*.swo
-*~
-
-# Documentation
-README.md
-*.md
-docs/
-
-# Test files
+# Tests and tooling
 tests/
-test_*.py
-*_test.py
+pyproject.toml
+requirements-dev.txt
 
-# Logs (will be created in container)
+# Logs
 logs/
 *.log
 
-# Development tools
-.pytest_cache/
-.coverage
-.tox/
-.mypy_cache/
-.pylintrc
+# Docker and VCS metadata
+Dockerfile
+.dockerignore
+docker-compose*.yml
+.git/
+.gitignore
 
-# Node.js (if any frontend assets)
-node_modules/
-npm-debug.log*
-
-# Temporary files
-*.tmp
-*.temp
+# Documentation and editors
+*.md
+docs/
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db

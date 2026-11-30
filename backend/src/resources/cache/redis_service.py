@@ -3,66 +3,75 @@
 ### Redis cache service module
 ###
 ### @file redis_service.py
+### @author Sebastian Russo
 ### @date 2025
 #############################################################################
 
-Application-level cache helpers. Routers and services should use these
-functions instead of importing redis_client directly.
+Asynchronous helpers for short-lived JSON values in Redis. Every write
+requires a TTL so no value can accidentally become durable state.
 """
 
-#Native imports
+# Native imports
 import json
 from typing import Any
 
-#Other files imports
-from src.resources.cache.redis_client import redis_client
+# Other files imports
+from src.resources.cache.redis_client import redis_manager
+
+"""METHODS-----------------------------------------------------------"""
 
 
-def cache_get(key: str) -> Any | None:
+async def cache_get(key: str) -> Any | None:
     """
-    Retrieve cached data by key.
+    Retrieve and deserialize a JSON value.
 
     Returns:
-        Deserialized value if found, otherwise None.
+        The stored value, or ``None`` if missing, invalid, or Redis is unavailable.
     """
-    if redis_client is None:
+    client = redis_manager.client
+    if client is None:
         return None
     try:
-        raw = redis_client.get(key)
-        if raw is None:
-            return None
-        return json.loads(raw)
+        raw = await client.get(key)
+        return None if raw is None else json.loads(raw)
     except Exception:
         return None
 
 
-def cache_set(key: str, value: Any, expiration_seconds: int) -> bool:
+async def cache_set(key: str, value: Any, ttl_seconds: int) -> bool:
     """
-    Store data in the cache with a TTL.
+    Store a JSON value with a mandatory TTL.
 
     Returns:
-        True if stored successfully, False otherwise.
+        True if stored, False otherwise.
+
+    Raises:
+        ValueError: If ``ttl_seconds`` is not positive.
     """
-    if redis_client is None:
+    if ttl_seconds <= 0:
+        raise ValueError("ttl_seconds must be positive")
+    client = redis_manager.client
+    if client is None:
         return False
     try:
-        redis_client.setex(key, expiration_seconds, json.dumps(value))
-        return True
+        await client.set(key, json.dumps(value), ex=ttl_seconds)
     except Exception:
         return False
+    return True
 
 
-def cache_delete(key: str) -> bool:
+async def cache_delete(key: str) -> bool:
     """
-    Remove cached data by key.
+    Delete a key.
 
     Returns:
-        True if deleted (or key absent), False if Redis is unavailable.
+        True if deleted (or absent), False if Redis is unavailable.
     """
-    if redis_client is None:
+    client = redis_manager.client
+    if client is None:
         return False
     try:
-        redis_client.delete(key)
-        return True
+        await client.delete(key)
     except Exception:
         return False
+    return True

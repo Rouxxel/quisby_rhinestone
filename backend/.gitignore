@@ -41,3 +41,6 @@ log/
 .vscode/
 .DS_Store
 Thumbs.db
+
+# Local pytest temporary directory
+.pytest_tmp/
