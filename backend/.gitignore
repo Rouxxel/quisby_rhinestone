@@ -1,0 +1,43 @@
+# Python bytecode and caches
+__pycache__/
+*.py[cod]
+*$py.class
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Packaging
+build/
+dist/
+*.egg-info/
+.eggs/
+pip-wheel-metadata/
+
+# Test and coverage reports
+.coverage
+.coverage.*
+coverage.xml
+htmlcov/
+
+# Runtime logs
+logs/
+log/
+*.log
+
+# Environment files and secrets (only .env.example is versioned)
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Editors and OS files
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
