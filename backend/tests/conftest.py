@@ -6,7 +6,7 @@ import os
 os.environ["LOG_FILE_ENABLED"] = "false"
 os.environ["REDIS_ENABLED"] = "true"
 
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import AsyncIterator, Iterator, Sequence
 
 import fakeredis
 import pytest
@@ -14,6 +14,7 @@ from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 
 from main import create_app
+from src.api_endpoints.dependencies import get_resolver
 from src.resources.cache.redis_client import redis_manager
 from src.utils.limiter import limiter
 
@@ -40,10 +41,27 @@ async def connected_redis(fake_redis: fakeredis.FakeAsyncRedis) -> AsyncIterator
     await redis_manager.close()
 
 
+# Hostnames mapped to internal addresses, used to simulate DNS-based SSRF attempts
+INTERNAL_DNS = {
+    "internal.attacker.test": ["10.0.0.7"],
+    "metadata.attacker.test": ["169.254.169.254"],
+    "mixed.attacker.test": ["93.184.216.34", "127.0.0.1"],
+}
+
+
+async def fake_resolver(host: str) -> Sequence[str]:
+    """Deterministic resolver: known attacker hosts resolve internally, everything else publicly."""
+    if host == "nxdomain.test":
+        raise OSError("NXDOMAIN")
+    return INTERNAL_DNS.get(host, ["93.184.216.34"])
+
+
 @pytest.fixture
 def app() -> FastAPI:
-    """Fresh application instance."""
-    return create_app()
+    """Fresh application instance that never performs real DNS lookups."""
+    application = create_app()
+    application.dependency_overrides[get_resolver] = lambda: fake_resolver
+    return application
 
 
 @pytest.fixture

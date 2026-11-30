@@ -2,16 +2,15 @@
     "app": {
         "title": "Quisby-Rhinestone API",
         "version": "0.1.0",
-        "description": "Analyzes URLs decoded from QR codes inside a disposable remote browser sandbox and returns temporary, explainable risk reports. Stores no accounts and no scan history."
+        "description": "Analyzes URLs decoded from QR codes inside a disposable remote browser sandbox and returns temporary, explainable risk reports. Stores no accounts and no scan history.",
+        "docs_enabled": true
     },
-
     "logging": {
         "logging_level": "info",
         "dir_name": "logs",
         "log_file_name": "quisby_rhinestone_api",
         "file_logging_enabled": true
     },
-
     "network": {
         "uvicorn_app_reference": "main:app",
         "server_port": 8000,
@@ -20,14 +19,17 @@
         "workers": 1,
         "proxy_headers": true
     },
-
     "cors": {
         "allowed_origins": [],
-        "allowed_methods": ["GET", "POST"],
-        "allowed_headers": ["Content-Type"],
+        "allowed_methods": [
+            "GET",
+            "POST"
+        ],
+        "allowed_headers": [
+            "Content-Type"
+        ],
         "allow_credentials": false
     },
-
     "redis": {
         "enabled": true,
         "host": "localhost",
@@ -35,7 +37,6 @@
         "db": 0,
         "socket_timeout_seconds": 5
     },
-
     "endpoints": {
         "health": {
             "request_limit": 30,
@@ -66,7 +67,6 @@
             "endpoint_route": "/analyses/{analysis_id}/screenshot"
         }
     },
-
     "analysis": {
         "report_ttl_seconds": 1800,
         "max_request_body_bytes": 8192,
@@ -76,19 +76,40 @@
         "max_response_bytes": 10485760,
         "screenshot_max_bytes": 1048576,
         "screenshot_max_width": 1280,
-        "screenshot_max_height": 2400
+        "screenshot_max_height": 2400,
+        "dns_timeout_seconds": 3
     },
-
     "queue": {
         "analysis_queue_name": "url_analysis",
         "max_retries": 1,
         "job_lock_ttl_seconds": 60
     },
-
     "ssrf_policy": {
-        "allowed_schemes": ["http", "https"],
-        "allowed_ports": [80, 443],
-        "blocked_hostnames": ["localhost", "metadata.google.internal", "metadata"],
+        "allowed_schemes": [
+            "http",
+            "https"
+        ],
+        "allowed_ports": [
+            80,
+            443
+        ],
+        "blocked_hostnames": [
+            "localhost",
+            "metadata.google.internal",
+            "metadata"
+        ],
+        "blocked_hostname_suffixes": [
+            ".localhost",
+            ".local",
+            ".internal",
+            ".intranet",
+            ".lan",
+            ".home",
+            ".home.arpa",
+            ".corp",
+            ".localdomain"
+        ],
+        "require_dotted_hostname": true,
         "blocked_networks": [
             "0.0.0.0/8",
             "10.0.0.0/8",
@@ -113,12 +134,12 @@
             "100::/64",
             "2001::/23",
             "2001:db8::/32",
+            "2002::/16",
             "fc00::/7",
             "fe80::/10",
             "ff00::/8"
         ]
     },
-
     "threat_intel": {
         "request_timeout_seconds": 5,
         "providers": {
@@ -128,6 +149,12 @@
             "google_safe_browsing": {
                 "enabled": false
             }
+        }
+    },
+    "transports": {
+        "websocket": {
+            "enabled": false,
+            "endpoint_prefix": "/api/v1/ws"
         }
     }
 }

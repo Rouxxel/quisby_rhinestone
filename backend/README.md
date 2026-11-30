@@ -2,7 +2,7 @@
 
 REST API for Quisby-Rhinestone. It accepts URLs decoded from QR codes, analyzes them in a disposable remote browser sandbox, and returns temporary, explainable risk reports. The backend stores **no accounts, no scan history, and no durable user data**: analysis state lives only in Redis with short TTLs.
 
-> **Status:** the API foundation (configuration, logging, rate limiting, Redis lifecycle, health endpoint) is in place. The analysis endpoints and the sandbox worker are under development.
+> **Status:** the REST API (URL validation, destination policy, ephemeral job/report state, analysis endpoints, health) is in place. The sandbox worker that performs the browser analysis is under development; until it runs, submitted analyses stay `queued`.
 
 ## Contents
 
@@ -32,13 +32,19 @@ See [`documentation/architecture/ARCHITECTURE.md`](../documentation/architecture
 backend/
 ├── main.py                              # FastAPI app factory, lifespan, Uvicorn entry point
 ├── src/
-│   ├── api_endpoints/routers/           # HTTP routers (one module per resource)
+│   ├── api_endpoints/
+│   │   ├── dependencies.py              # FastAPI dependency providers
+│   │   └── routers/                     # Thin HTTP routers (health, analyses)
 │   ├── core_specs/configuration/
 │   │   ├── config_file.json             # Centralized, non-secret configuration
 │   │   └── config_loader.py             # Loading, env overrides, Pydantic validation
-│   ├── models/                          # Pydantic request/response schemas
-│   ├── resources/cache/                 # Async Redis manager and TTL cache helpers
-│   └── utils/                           # Logger and rate limiter
+│   ├── models/                          # Pydantic schemas, error codes, ephemeral record
+│   ├── resources/
+│   │   ├── cache/                       # Async Redis manager and TTL cache helpers
+│   │   └── state/                       # Ephemeral analysis repository (Redis, TTL-bound)
+│   ├── security/url_policy.py           # URL normalization and destination (SSRF) policy
+│   ├── services/                        # Transport-agnostic analysis service, queue, status publisher
+│   └── utils/                           # Logger, rate limiter, error handlers, middleware, redaction
 ├── tests/                               # pytest suite
 ├── Dockerfile                           # Multi-stage, non-root image
 ├── docker-compose.yml                   # API + ephemeral Redis
@@ -93,16 +99,17 @@ The merged result is validated at startup by Pydantic models in `config_loader.p
 
 | Section | Purpose |
 |---|---|
-| `app` | API title, version, description |
+| `app` | API title, version, description, interactive docs toggle (`docs_enabled`) |
 | `logging` | Level, directory (relative to `backend/`), file name, file logging toggle |
 | `network` | Uvicorn host, port, workers, reload, proxy headers |
 | `cors` | Allowed origins, methods, headers |
 | `redis` | Connection settings (password comes from the environment) |
 | `endpoints` | Per-endpoint prefix, route, tag, and rate limit (`request_limit` per `unit_of_time_for_limit`: `second`, `minute`, `hour`, or `day`) |
-| `analysis` | Report TTL, request/URL size limits, redirect and navigation limits, screenshot caps |
+| `analysis` | Report TTL, request/URL size limits, DNS timeout, redirect and navigation limits, screenshot caps |
 | `queue` | Queue name, retry limit, job lock TTL |
-| `ssrf_policy` | Allowed schemes and ports, blocked hostnames and network ranges |
+| `ssrf_policy` | Allowed schemes and ports, blocked hostnames and suffixes, single-label host rule, blocked network ranges |
 | `threat_intel` | Provider toggles and timeouts |
+| `transports` | Reserved settings for a future WebSocket status transport (`enabled` must stay `false` until it exists) |
 
 ### Environment variables
 
@@ -150,27 +157,34 @@ Coverage must stay at or above 80%. Tests use an in-memory Redis replacement (`f
 
 | Method | Path | Description |
 |---|---|---|
+| `POST` | `/api/v1/analyses` | Validate a URL and queue it for sandbox analysis (`202 Accepted`) |
+| `GET` | `/api/v1/analyses/{analysisId}` | Status and, once completed, the report |
+| `GET` | `/api/v1/analyses/{analysisId}/screenshot` | Temporary screenshot (image bytes only) |
 | `GET` | `/api/v1/health` | Service and component availability |
 
-Response:
+```bash
+curl -X POST http://localhost:8000/api/v1/analyses   -H "Content-Type: application/json"   -d '{"url": "https://example.com/path"}'
+```
 
 ```json
 {
-  "status": "ok",
-  "queue": "available",
-  "ephemeralStateStore": "available",
-  "artifactStore": "available",
-  "version": "0.1.0"
+  "analysisId": "3f2b8f1e-6a0c-4d5e-9b7a-1c2d3e4f5a6b",
+  "status": "queued",
+  "createdAt": "2026-11-30T12:00:00Z",
+  "expiresAt": "2026-11-30T12:30:00Z"
 }
 ```
 
-`status` is `degraded` when Redis is unavailable or disabled. Rate-limited requests receive HTTP 429:
+Behavior worth knowing:
 
-```json
-{ "detail": "Request rate limit exceeded. Please try again later.", "code": "rate_limit_exceeded" }
-```
+- **Only the URL is accepted.** Any other request field is rejected with `422 invalid_request`.
+- **Destination policy.** URLs are normalized (scheme, IDNA host, default ports, fragment removed) and rejected when they use another scheme, embed credentials, use a disallowed port, name a blocked host (`localhost`, `*.internal`, single-label names, ...), or resolve to any private, loopback, link-local, metadata, or reserved address, including disguised IPv4 forms such as `0x7f000001` or `2130706433`. The worker re-checks every redirect hop.
+- **Deduplication.** Submitting the same canonical URL while a job is still queued or running returns that job.
+- **Ephemeral state.** Reports and screenshots expire after `analysis.report_ttl_seconds` (30 minutes by default). Unknown and expired IDs both return `404 analysis_not_found`.
+- **Errors** always use `{"detail": "...", "code": "..."}` and never echo submitted values. Logs contain at most the scheme, host, and canonical URL hash.
+- **Headers.** API responses are `Cache-Control: no-store` with a locked-down Content Security Policy; request bodies above 8 KiB are rejected with `413 request_too_large`.
 
-The full contract, including the analysis endpoints, is defined in [`documentation/architecture/API_SPEC.md`](../documentation/architecture/API_SPEC.md).
+The full contract, including every error code, is defined in [`documentation/architecture/API_SPEC.md`](../documentation/architecture/API_SPEC.md).
 
 ## Related documentation
 

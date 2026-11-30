@@ -41,7 +41,7 @@ All timestamps use ISO 8601 UTC format, for example:
 
 ### 2.4 Identifier format
 
-Analysis IDs should be random, non-sequential, and difficult to guess. A ULID, UUID, or equivalent identifier is acceptable.
+Analysis IDs are random, non-sequential, and difficult to guess. The service uses UUID version 4 strings (for example `3f2b8f1e-6a0c-4d5e-9b7a-1c2d3e4f5a6b`). Identifiers that do not match this format are answered with `404 analysis_not_found`.
 
 ### 2.5 Request limits
 
@@ -103,7 +103,19 @@ Errors should use a consistent structure:
 }
 ```
 
-Validation errors generated automatically by the framework may include additional field details, but application-generated errors should include a stable machine-readable `code` where practical.
+Every error response uses this envelope, including framework validation errors (`422`, code `invalid_request`). Error responses never echo submitted values, because they may contain sensitive URLs.
+
+General error codes that can occur on any endpoint:
+
+| Status | Code | Meaning |
+|---:|---|---|
+| 404 | `not_found` | No such route |
+| 405 | `method_not_allowed` | HTTP method not supported by the route |
+| 413 | `request_too_large` | Request body exceeds the configured limit |
+| 422 | `invalid_request` | Malformed JSON, missing or unexpected fields, wrong types |
+| 429 | `rate_limit_exceeded` | Too many requests |
+| 500 | `internal_error` | Unexpected server failure (no internal details are returned) |
+| 503 | `queue_unavailable` | Analysis queue or ephemeral state store is temporarily unavailable |
 
 ---
 
@@ -138,7 +150,7 @@ Status: `202 Accepted`
 
 ```json
 {
-  "analysisId": "01JEXAMPLE0000000000000000",
+  "analysisId": "3f2b8f1e-6a0c-4d5e-9b7a-1c2d3e4f5a6b",
   "status": "queued",
   "createdAt": "2026-11-30T12:00:00Z",
   "expiresAt": "2026-11-30T12:30:00Z"
@@ -152,7 +164,11 @@ Status: `202 Accepted`
 | 400 | `invalid_url` | URL cannot be parsed or normalized |
 | 400 | `unsupported_url_scheme` | Scheme is not `http` or `https` |
 | 400 | `url_too_long` | URL exceeds service limit |
-| 403 | `destination_policy_blocked` | Initial URL is prohibited by network policy |
+| 400 | `url_credentials_not_allowed` | URL embeds a username or password (`user:pass@host`) |
+| 400 | `destination_unresolvable` | Destination hostname could not be resolved |
+| 403 | `destination_policy_blocked` | Initial URL or any resolved address is prohibited by network policy (private, loopback, link-local, metadata, reserved ranges, blocked hostnames, or disallowed ports) |
+| 413 | `request_too_large` | Request body exceeds 8 KiB |
+| 422 | `invalid_request` | Body is not `{"url": "<string>"}` |
 | 429 | `rate_limit_exceeded` | Too many requests or analyses |
 | 503 | `queue_unavailable` | Analysis queue is temporarily unavailable or overloaded |
 
@@ -182,7 +198,7 @@ Status: `200 OK`
 
 ```json
 {
-  "analysisId": "01JEXAMPLE0000000000000000",
+  "analysisId": "3f2b8f1e-6a0c-4d5e-9b7a-1c2d3e4f5a6b",
   "status": "queued",
   "inputUrl": "https://example.com/path",
   "createdAt": "2026-11-30T12:00:00Z",
@@ -194,7 +210,7 @@ Status: `200 OK`
 
 ```json
 {
-  "analysisId": "01JEXAMPLE0000000000000000",
+  "analysisId": "3f2b8f1e-6a0c-4d5e-9b7a-1c2d3e4f5a6b",
   "status": "running",
   "inputUrl": "https://example.com/path",
   "createdAt": "2026-11-30T12:00:00Z",
@@ -207,7 +223,7 @@ Status: `200 OK`
 
 ```json
 {
-  "analysisId": "01JEXAMPLE0000000000000000",
+  "analysisId": "3f2b8f1e-6a0c-4d5e-9b7a-1c2d3e4f5a6b",
   "status": "completed",
   "inputUrl": "https://short.example/abc",
   "canonicalUrlHash": "sha256:example",
@@ -263,7 +279,7 @@ Status: `200 OK`
     "sourcesChecked": ["urlhaus"],
     "checkedAt": "2026-11-30T12:00:17Z"
   },
-  "screenshotUrl": "/api/v1/analyses/01JEXAMPLE0000000000000000/screenshot",
+  "screenshotUrl": "/api/v1/analyses/3f2b8f1e-6a0c-4d5e-9b7a-1c2d3e4f5a6b/screenshot",
   "reportVersion": 1,
   "createdAt": "2026-11-30T12:00:00Z",
   "startedAt": "2026-11-30T12:00:02Z",
@@ -276,7 +292,7 @@ Status: `200 OK`
 
 ```json
 {
-  "analysisId": "01JEXAMPLE0000000000000000",
+  "analysisId": "3f2b8f1e-6a0c-4d5e-9b7a-1c2d3e4f5a6b",
   "status": "failed",
   "inputUrl": "https://example.com/path",
   "riskLevel": "unknown",
@@ -295,10 +311,9 @@ Status: `200 OK`
 
 | Status | Code | Meaning |
 |---:|---|---|
-| 404 | `analysis_not_found` | Unknown or expired analysis identifier |
-| 410 | `analysis_expired` | Report existed but retention expired, if distinct expiry semantics are desired |
+| 404 | `analysis_not_found` | Unknown, malformed, or expired analysis identifier |
 
-`404` may be used for both unknown and expired identifiers if the service does not want to reveal prior existence.
+The service uses `404` for both unknown and expired identifiers so that it never reveals whether an analysis previously existed.
 
 ---
 
@@ -311,7 +326,8 @@ GET /api/v1/analyses/{analysisId}/screenshot
 ### Successful response
 
 Status: `200 OK`  
-Content-Type: `image/png` or `image/jpeg`
+Content-Type: `image/png`, `image/jpeg`, or `image/webp`  
+Cache-Control: `no-store, private`
 
 Binary screenshot data.
 
@@ -326,8 +342,8 @@ Binary screenshot data.
 
 | Status | Meaning |
 |---:|---|
-| 404 | Unknown analysis or no screenshot available |
-| 410 | Screenshot expired, if distinct expiry semantics are implemented |
+| 404 | `analysis_not_found`: unknown, malformed, or expired analysis |
+| 404 | `screenshot_not_found`: the analysis is not completed or has no screenshot |
 
 ---
 
@@ -352,6 +368,7 @@ GET /api/v1/health
 ### Notes
 
 - Health output must not reveal internal IP addresses, queue topology, credentials, or detailed infrastructure information.
+- `status` is `degraded` when the Redis-backed components are unavailable or disabled; the component fields are then `unavailable` or `disabled`.
 - A lightweight liveness endpoint may be separated from a deeper readiness endpoint later.
 
 ---

@@ -26,13 +26,17 @@ from contextlib import asynccontextmanager  # noqa: E402
 # Third-party imports
 import uvicorn  # noqa: E402
 from fastapi import FastAPI  # noqa: E402
+from fastapi.middleware.cors import CORSMiddleware  # noqa: E402
 from slowapi.errors import RateLimitExceeded  # noqa: E402
 
 # Other files imports
+from src.api_endpoints.routers.analyses_router import router as analyses_router  # noqa: E402
 from src.api_endpoints.routers.health_router import router as health_router  # noqa: E402
 from src.core_specs.configuration.config_loader import settings  # noqa: E402
 from src.resources.cache.redis_client import redis_manager  # noqa: E402
 from src.utils.custom_logger import LOG_FILE, log_handler  # noqa: E402
+from src.utils.error_handlers import register_error_handlers  # noqa: E402
+from src.utils.http_middleware import BodySizeLimitMiddleware, SecurityHeadersMiddleware  # noqa: E402
 from src.utils.limiter import limiter  # noqa: E402
 from src.utils.request_limiter import rate_limit_handler  # noqa: E402
 
@@ -66,14 +70,31 @@ def create_app() -> FastAPI:
         title=settings.app.title,
         version=settings.app.version,
         description=settings.app.description,
+        docs_url="/docs" if settings.app.docs_enabled else None,
+        redoc_url="/redoc" if settings.app.docs_enabled else None,
+        openapi_url="/openapi.json" if settings.app.docs_enabled else None,
     )
 
-    # Rate limiting
+    # Error envelopes and rate limiting
+    register_error_handlers(application)
     application.state.limiter = limiter
     application.add_exception_handler(RateLimitExceeded, rate_limit_handler)
 
+    # Middleware (the last one added runs first)
+    if settings.cors.allowed_origins:
+        application.add_middleware(
+            CORSMiddleware,
+            allow_origins=settings.cors.allowed_origins,
+            allow_methods=settings.cors.allowed_methods,
+            allow_headers=settings.cors.allowed_headers,
+            allow_credentials=settings.cors.allow_credentials,
+        )
+    application.add_middleware(BodySizeLimitMiddleware, max_bytes=settings.analysis.max_request_body_bytes)
+    application.add_middleware(SecurityHeadersMiddleware)
+
     # Routers
     application.include_router(health_router)
+    application.include_router(analyses_router)
     return application
 
 

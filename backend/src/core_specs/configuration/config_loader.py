@@ -80,6 +80,7 @@ class AppInfoSettings(_StrictModel):
     title: str = Field(min_length=1)
     version: str = Field(min_length=1)
     description: str = Field(min_length=1)
+    docs_enabled: bool = True
 
 
 class LoggingSettings(_StrictModel):
@@ -182,6 +183,7 @@ class AnalysisSettings(_StrictModel):
     screenshot_max_bytes: int = Field(ge=1024)
     screenshot_max_width: int = Field(ge=100)
     screenshot_max_height: int = Field(ge=100)
+    dns_timeout_seconds: float = Field(gt=0, le=30)
 
 
 class QueueSettings(_StrictModel):
@@ -194,6 +196,8 @@ class SsrfPolicySettings(_StrictModel):
     allowed_schemes: list[Literal["http", "https"]] = Field(min_length=1)
     allowed_ports: list[int] = Field(min_length=1)
     blocked_hostnames: list[str]
+    blocked_hostname_suffixes: list[str]
+    require_dotted_hostname: bool
     blocked_networks: list[str]
 
     @field_validator("allowed_ports")
@@ -208,6 +212,17 @@ class SsrfPolicySettings(_StrictModel):
     @classmethod
     def _normalize_hostnames(cls, value: list[str]) -> list[str]:
         return [hostname.strip().lower().rstrip(".") for hostname in value]
+
+    @field_validator("blocked_hostname_suffixes")
+    @classmethod
+    def _normalize_suffixes(cls, value: list[str]) -> list[str]:
+        suffixes = []
+        for suffix in value:
+            normalized = suffix.strip().lower().rstrip(".")
+            if not normalized.startswith(".") or len(normalized) < 2:
+                raise ValueError(f"hostname suffix '{suffix}' must start with '.'")
+            suffixes.append(normalized)
+        return suffixes
 
     @field_validator("blocked_networks")
     @classmethod
@@ -239,6 +254,24 @@ class ThreatIntelSettings(_StrictModel):
     providers: ThreatIntelProvidersSettings
 
 
+class WebSocketTransportSettings(_StrictModel):
+    """Reserved for a future WebSocket status transport; not implemented yet."""
+
+    enabled: Literal[False] = False
+    endpoint_prefix: str
+
+    @field_validator("endpoint_prefix")
+    @classmethod
+    def _prefix_format(cls, value: str) -> str:
+        if not value.startswith("/") or value.endswith("/"):
+            raise ValueError("endpoint_prefix must start with '/' and must not end with '/'")
+        return value
+
+
+class TransportsSettings(_StrictModel):
+    websocket: WebSocketTransportSettings
+
+
 class AppSettings(_StrictModel):
     """Validated, fully merged backend configuration."""
 
@@ -252,6 +285,7 @@ class AppSettings(_StrictModel):
     queue: QueueSettings
     ssrf_policy: SsrfPolicySettings
     threat_intel: ThreatIntelSettings
+    transports: TransportsSettings
 
 
 """METHODS-----------------------------------------------------------"""
