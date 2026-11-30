@@ -1,4 +1,7 @@
+import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:quisby_rhinestone/app/router.dart';
+import 'package:quisby_rhinestone/design/ornaments/ornaments.dart';
 
 /// Privacy, retention, and app preferences.
 class SettingsScreen extends StatelessWidget {
@@ -7,6 +10,23 @@ class SettingsScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(title: const Text('Settings')),
-    body: const Center(child: Text('Settings')),
+    body: DamaskBackground(
+      child: ListView(
+        padding: const EdgeInsets.all(16),
+        children: [
+          const CartoucheHeader(title: 'Settings'),
+          const SizedBox(height: 16),
+          Card(
+            child: ListTile(
+              leading: const Icon(Icons.storage_outlined),
+              title: const Text('Data & Storage'),
+              subtitle: const Text('What is stored on this device, retention, and deletion'),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => context.push(AppRoutes.dataStorage),
+            ),
+          ),
+        ],
+      ),
+    ),
   );
 }

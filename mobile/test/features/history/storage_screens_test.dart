@@ -1,0 +1,202 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:quisby_rhinestone/app/app.dart';
+import 'package:quisby_rhinestone/app/router.dart';
+import 'package:quisby_rhinestone/core/config/app_config.dart';
+import 'package:quisby_rhinestone/core/providers.dart';
+import 'package:quisby_rhinestone/data/local_settings.dart';
+import 'package:quisby_rhinestone/data/providers.dart';
+import 'package:quisby_rhinestone/data/scan_repository.dart';
+import 'package:quisby_rhinestone/features/history/history_detail_screen.dart';
+import 'package:quisby_rhinestone/features/history/history_screen.dart';
+import 'package:quisby_rhinestone/features/payload_result/payload.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:shared_preferences_platform_interface/in_memory_shared_preferences_async.dart';
+import 'package:shared_preferences_platform_interface/shared_preferences_async_platform_interface.dart';
+
+import '../../data/scan_repository_test.dart' show report;
+import '../../helpers/test_storage.dart';
+
+void main() {
+  late TestStorage t;
+
+  setUp(() async {
+    SharedPreferencesAsyncPlatform.instance = InMemorySharedPreferencesAsync.empty();
+    t = await TestStorage.create();
+  });
+  tearDown(() => t.dispose());
+
+  Future<void> open(WidgetTester tester, String location) async {
+    tester.view.physicalSize = const Size(900, 2400);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.runAsync(() async {
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            appConfigProvider.overrideWithValue(
+              AppConfig.parse(environment: 'development', apiBaseUrl: 'http://localhost:8000'),
+            ),
+            appDirectoriesProvider.overrideWithValue(t.directories),
+            databaseProvider.overrideWithValue(t.db),
+            scanRepositoryProvider.overrideWithValue(t.repository),
+            storageServiceProvider.overrideWithValue(t.storage),
+          ],
+          child: QuisbyRhinestoneApp(initialLocation: location),
+        ),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+    });
+    await tester.pump();
+  }
+
+  /// Lets real database work finish, then rebuilds.
+  Future<void> settle(WidgetTester tester) async {
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 300)));
+    await tester.pump();
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 100)));
+    await tester.pump(const Duration(milliseconds: 500));
+  }
+
+  group('History', () {
+    testWidgets('lists saved scans newest first and filters by search and type', (tester) async {
+      await tester.runAsync(() async {
+        await t.repository.saveScan(t.scan('https://older.test/', at: t.clock.now.subtract(const Duration(days: 1))));
+        await t.repository.saveScan(t.scan('WIFI:S:Lobby;T:nopass;;'));
+      });
+      await open(tester, AppRoutes.history);
+      expect(find.text('Wi-Fi: Lobby'), findsOneWidget);
+      expect(find.text('https://older.test/'), findsOneWidget);
+      expect(
+        tester.getTopLeft(find.text('Wi-Fi: Lobby')).dy,
+        lessThan(tester.getTopLeft(find.text('https://older.test/')).dy),
+      );
+
+      await tester.enterText(find.byType(TextField), 'older');
+      await settle(tester);
+      expect(find.text('Wi-Fi: Lobby'), findsNothing);
+      expect(find.text('https://older.test/'), findsOneWidget);
+
+      await tester.enterText(find.byType(TextField), '');
+      await settle(tester);
+      await tester.tap(find.text('All types'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(payloadTypeLabel(PayloadType.wifi)).last);
+      await settle(tester);
+      expect(find.text('Wi-Fi: Lobby'), findsOneWidget);
+      expect(find.text('https://older.test/'), findsNothing);
+    });
+
+    testWidgets('empty history explains itself', (tester) async {
+      await open(tester, AppRoutes.history);
+      expect(find.text('No saved scans match.'), findsOneWidget);
+    });
+
+    testWidgets('detail shows payload, timeline, and a clearly historical report copy; delete asks first', (
+      tester,
+    ) async {
+      late String id;
+      await tester.runAsync(() async {
+        id = await t.repository.saveScan(t.scan('https://short.test/x', snapshot: await pngBytes()));
+        await t.repository.saveReportCopy(id, report);
+      });
+      await open(tester, '/history/$id');
+      await settle(tester);
+      expect(find.text('https://short.test/x'), findsOneWidget);
+      expect(find.byKey(const Key('historical-report-label')), findsOneWidget);
+      expect(find.textContaining('not a live result'), findsOneWidget);
+      expect(find.text('Strong warning signs.'), findsOneWidget);
+      for (final stage in ['Code detected', 'Content classified', 'Report copy saved']) {
+        expect(find.text(stage), findsOneWidget);
+      }
+      expect(find.text(stageLabel(ProcessStage.heuristics)), findsOneWidget);
+
+      await tester.tap(find.byTooltip('Delete this scan'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      expect(await tester.runAsync(() => t.repository.count()), 1);
+
+      await tester.tap(find.byTooltip('Delete this scan'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilledButton, 'Delete'));
+      await settle(tester);
+      expect(await tester.runAsync(() => t.repository.count()), 0);
+      // Files still open on screen are removed by orphan cleanup
+      await tester.pumpWidget(const SizedBox());
+      await tester.runAsync(t.storage.cleanOrphans);
+      expect(t.artifacts.filesOnDisk(), isEmpty);
+    });
+  });
+
+  group('Data & Storage', () {
+    testWidgets('shows usage and deletes everything only after confirmation', (tester) async {
+      await tester.runAsync(() async {
+        await t.repository.saveScan(t.scan('a', snapshot: await pngBytes(padTo: 3000)));
+        await t.repository.saveScan(t.scan('b'));
+      });
+      await open(tester, AppRoutes.dataStorage);
+      await settle(tester);
+      expect(find.textContaining('(2 scans)'), findsOneWidget);
+      expect(find.textContaining('Images and screenshots: 2.9 KB'), findsOneWidget);
+
+      await tester.tap(find.text('Delete all scan data'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('permanently deleted'), findsOneWidget);
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      expect(await tester.runAsync(() => t.repository.count()), 2);
+
+      await tester.tap(find.text('Delete all scan data'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilledButton, 'Delete everything'));
+      await settle(tester);
+      expect(await tester.runAsync(() => t.repository.count()), 0);
+      for (var attempt = 0; attempt < 10 && find.textContaining('(0 scans)').evaluate().isEmpty; attempt++) {
+        await settle(tester);
+      }
+      expect(find.textContaining('(0 scans)'), findsOneWidget);
+    });
+
+    testWidgets('clear images keeps scans', (tester) async {
+      await tester.runAsync(() async {
+        await t.repository.saveScan(t.scan('a', snapshot: await pngBytes()));
+      });
+      await open(tester, AppRoutes.dataStorage);
+      await tester.tap(find.text('Clear images'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilledButton, 'Clear images'));
+      await settle(tester);
+      expect(t.artifacts.filesOnDisk(), isEmpty);
+      expect(await tester.runAsync(() => t.repository.count()), 1);
+    });
+
+    testWidgets('session-only toggle and retention are saved', (tester) async {
+      await open(tester, AppRoutes.dataStorage);
+      await settle(tester);
+      await tester.tap(find.byKey(const Key('persistence-switch')));
+      await settle(tester);
+      await tester.tap(find.byKey(const Key('retention-dropdown')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(RetentionPeriod.days7.label).last);
+      await settle(tester);
+      final stored = await tester.runAsync(() => LocalSettingsStore(SharedPreferencesAsync()).load());
+      expect(stored!.persistenceEnabled, isFalse);
+      expect(stored.retention, RetentionPeriod.days7);
+    });
+  });
+
+  testWidgets('session-only mode: history shows a notice and archive records nothing', (tester) async {
+    await tester.runAsync(
+      () => LocalSettingsStore(SharedPreferencesAsync()).save(const LocalSettings(persistenceEnabled: false)),
+    );
+    await open(tester, AppRoutes.history);
+    await settle(tester);
+    expect(find.byKey(const Key('session-only-notice')), findsOneWidget);
+    final container = ProviderScope.containerOf(tester.element(find.byType(HistoryScreen)));
+    final id = await tester.runAsync(() => container.read(scanArchiveProvider).record(t.scan('https://a.test')));
+    expect(id, isNull);
+    expect(await tester.runAsync(() => t.repository.count()), 0);
+  });
+}

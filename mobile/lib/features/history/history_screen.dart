@@ -1,12 +1,197 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:quisby_rhinestone/core/risk_level.dart';
+import 'package:quisby_rhinestone/data/providers.dart';
+import 'package:quisby_rhinestone/data/scan_repository.dart';
+import 'package:quisby_rhinestone/design/ornaments/ornaments.dart';
+import 'package:quisby_rhinestone/design/theme.dart';
+import 'package:quisby_rhinestone/features/payload_result/payload.dart';
 
-/// Local-only scan history.
-class HistoryScreen extends StatelessWidget {
+enum DateRange {
+  any('Any time', null),
+  day('24 hours', Duration(days: 1)),
+  week('7 days', Duration(days: 7)),
+  month('30 days', Duration(days: 30));
+
+  new(this.label, this.duration);
+
+  final String label;
+  final Duration? duration;
+}
+
+String payloadTypeLabel(PayloadType type) => switch (type) {
+  PayloadType.url => 'Web link',
+  PayloadType.deepLink => 'App link',
+  PayloadType.wifi => 'Wi-Fi',
+  PayloadType.phone => 'Phone',
+  PayloadType.sms => 'Text message',
+  PayloadType.email => 'Email',
+  PayloadType.contact => 'Contact',
+  PayloadType.geo => 'Location',
+  PayloadType.calendar => 'Event',
+  PayloadType.payment => 'Payment',
+  PayloadType.text => 'Text',
+  PayloadType.unknown => 'Unrecognized',
+};
+
+String verdictLabel(RiskLevel level) => switch (level) {
+  RiskLevel.high => 'High risk',
+  RiskLevel.suspicious => 'Suspicious',
+  RiskLevel.noMajorIndicators => 'No major warning signs',
+  RiskLevel.unknown => 'Unknown',
+};
+
+/// Local-only scan history with filters and search.
+class HistoryScreen extends ConsumerStatefulWidget {
   const new({super.key});
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('History')),
-    body: const Center(child: Text('History')),
+  ConsumerState<HistoryScreen> createState() => _HistoryScreenState();
+}
+
+class _HistoryScreenState extends ConsumerState<HistoryScreen> {
+  final _search = TextEditingController();
+  PayloadType? _type;
+  RiskLevel? _verdict;
+  DateRange _range = DateRange.any;
+
+  @override
+  void dispose() {
+    _search.dispose();
+    super.dispose();
+  }
+
+  HistoryFilter get _filter => HistoryFilter(
+    types: {?_type},
+    verdicts: {?_verdict},
+    since: _range.duration == null ? null : DateTime.now().toUtc().subtract(_range.duration!),
+    search: _search.text,
   );
+
+  @override
+  Widget build(BuildContext context) {
+    ref.watch(historyRevisionProvider);
+    final settings = ref.watch(localSettingsProvider).value;
+    return Scaffold(
+      appBar: AppBar(title: const Text('History')),
+      body: DamaskBackground(
+        child: Column(
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+              child: TextField(
+                controller: _search,
+                decoration: const InputDecoration(
+                  prefixIcon: Icon(Icons.search),
+                  labelText: 'Search scans',
+                  border: OutlineInputBorder(),
+                ),
+                onChanged: (_) => setState(() {}),
+              ),
+            ),
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: Row(
+                children: [
+                  _Dropdown<PayloadType?>(
+                    label: 'Type',
+                    value: _type,
+                    items: {null: 'All types', for (final type in PayloadType.values) type: payloadTypeLabel(type)},
+                    onChanged: (value) => setState(() => _type = value),
+                  ),
+                  const SizedBox(width: 8),
+                  _Dropdown<RiskLevel?>(
+                    label: 'Verdict',
+                    value: _verdict,
+                    items: {null: 'Any verdict', for (final level in RiskLevel.values) level: verdictLabel(level)},
+                    onChanged: (value) => setState(() => _verdict = value),
+                  ),
+                  const SizedBox(width: 8),
+                  _Dropdown<DateRange>(
+                    label: 'Date',
+                    value: _range,
+                    items: {for (final range in DateRange.values) range: range.label},
+                    onChanged: (value) => setState(() => _range = value ?? DateRange.any),
+                  ),
+                ],
+              ),
+            ),
+            if (settings != null && !settings.persistenceEnabled)
+              const Padding(
+                padding: EdgeInsets.all(16),
+                child: Text('Session-only mode is on: new scans are not saved.', key: Key('session-only-notice')),
+              ),
+            Expanded(
+              child: FutureBuilder<List<HistoryEntry>>(
+                future: ref.read(scanRepositoryProvider).list(filter: _filter, limit: 200),
+                builder: (context, snapshot) {
+                  final entries = snapshot.data;
+                  if (entries == null) {
+                    return const Center(child: CircularProgressIndicator());
+                  }
+                  if (entries.isEmpty) {
+                    return const Center(child: Text('No saved scans match.'));
+                  }
+                  return ListView.separated(
+                    padding: const EdgeInsets.all(16),
+                    itemCount: entries.length,
+                    separatorBuilder: (_, _) => const SizedBox(height: 8),
+                    itemBuilder: (context, index) => _HistoryTile(entry: entries[index]),
+                  );
+                },
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _Dropdown<T> extends StatelessWidget {
+  const new({required this.label, required this.value, required this.items, required this.onChanged});
+
+  final String label;
+  final T value;
+  final Map<T, String> items;
+  final ValueChanged<T?> onChanged;
+
+  @override
+  Widget build(BuildContext context) => DropdownButton<T>(
+    value: value,
+    hint: Text(label),
+    items: [for (final entry in items.entries) DropdownMenuItem(value: entry.key, child: Text(entry.value))],
+    onChanged: onChanged,
+  );
+}
+
+class _HistoryTile extends StatelessWidget {
+  const new({required this.entry});
+
+  final HistoryEntry entry;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final verdict = entry.verdict;
+    return Card(
+      child: ListTile(
+        title: Text(entry.preview, maxLines: 2, overflow: TextOverflow.ellipsis),
+        subtitle: Text(
+          '${payloadTypeLabel(entry.payloadType)} · ${DateFormat.yMMMd().add_Hm().format(entry.scannedAt.toLocal())}',
+        ),
+        trailing: verdict == null
+            ? null
+            : Chip(
+                label: Text(verdictLabel(verdict)),
+                labelStyle: TextStyle(color: theme.riskPalette.onRisk),
+                backgroundColor: theme.riskPalette.forLevel(verdict),
+              ),
+        onTap: () => context.push('/history/${entry.id}'),
+      ),
+    );
+  }
 }

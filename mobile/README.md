@@ -2,7 +2,7 @@
 
 Flutter app for Android and iOS that reads QR codes without trusting them. Every code is decoded and classified on the device, nothing is opened automatically, and web links can optionally be analyzed in the backend's remote sandbox.
 
-> **Status:** scanner, local payload classification, offline link checks, and confirmation-gated result screens are in place. Local history, Data & Storage, remote analysis, and export are under development.
+> **Status:** scanner, local classification, offline link checks, confirmation-gated results, the local SQLite archive, history, and Data & Storage are in place. Remote analysis and export are under development.
 
 ## Requirements
 
@@ -69,6 +69,18 @@ test/                           # Mirrors lib/
 - `features/payload_result/redaction.dart`: Wi-Fi passwords and token-like link parameters stay hidden until the user reveals them.
 - Nothing happens automatically. Every external action goes through `confirmExternalAction` and then `ExternalLauncher` (`core/external_actions.dart`), the app's only gateway to other apps; risky content adds an extra warning to the confirmation. Payment codes are never opened, only copied.
 - Camera problems (permission denied, no camera, start failure) show an explanation, a shortcut to the system settings, and scanning from an image as an alternative.
+
+## Local archive
+
+Everything below stays on the device (backup-excluded application directory); nothing is synchronized.
+
+- `data/database/app_database.dart`: SQLite schema v1 with versioned migrations, `PRAGMA foreign_keys = ON`, and incremental auto-vacuum. Tables: `scan_entries`, `analysis_report_copies`, `analysis_indicators`, `redirect_hops`, `local_artifacts`, `scan_process_events`, `export_jobs`. Timestamps are Unix milliseconds (UTC).
+- `data/scan_repository.dart`: saves scans (classification and heuristics JSON, redacted preview, process events, snapshot) and report copies in single transactions; filtered, paginated history; single-entry deletion of rows and files.
+- `data/payload_codec.dart`: what gets stored. Wi-Fi passwords are never written; previews are redacted and capped at 500 characters; oversized payloads keep only a preview.
+- `data/artifact_store.dart`: images live as files in `artifacts/`; SQLite keeps the relative path, MIME type, size, dimensions, and SHA-256. Deletion refuses any path outside that directory.
+- `data/storage_service.dart`: usage (database files, artifacts verified on disk, temporary files), retention (7/30/90 days or manual; default 30), artifact cap (default 50 MB; page screenshots evicted before snapshots, history rows never), orphan cleanup, every deletion path, and `VACUUM`/incremental vacuum so freed space is really returned. Maintenance runs in the background at startup.
+- `data/local_settings.dart`: `shared_preferences` for saving on/off (session-only mode), retention, image cap, and the full-frame snapshot opt-in.
+- Screens: History (search, type/verdict/date filters), entry detail (snapshot, content, historical report copy clearly labelled as not live, process timeline, delete), Data & Storage (usage, settings, confirmed deletion actions, separate settings reset).
 
 ## Identifiers and permissions
 

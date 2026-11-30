@@ -2,10 +2,13 @@ import 'dart:async';
 
 import 'package:app_settings/app_settings.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
+import 'package:quisby_rhinestone/app/router.dart';
+import 'package:quisby_rhinestone/data/providers.dart';
 import 'package:quisby_rhinestone/design/ornaments/ornaments.dart';
 import 'package:quisby_rhinestone/features/payload_result/payload_classifier.dart';
 import 'package:quisby_rhinestone/features/scanner/qr_snapshot.dart';
@@ -17,7 +20,7 @@ const scanResultRoute = '/result';
 
 /// Camera scanner inside the gilded viewfinder. A detection only classifies
 /// the code and shows the result screen; nothing is ever opened automatically.
-class ScannerScreen extends StatefulWidget {
+class ScannerScreen extends ConsumerStatefulWidget {
   const new({super.key, this.controller, this.imagePicker});
 
   /// Injected in tests; created internally otherwise.
@@ -25,10 +28,10 @@ class ScannerScreen extends StatefulWidget {
   final ImagePicker? imagePicker;
 
   @override
-  State<ScannerScreen> createState() => _ScannerScreenState();
+  ConsumerState<ScannerScreen> createState() => _ScannerScreenState();
 }
 
-class _ScannerScreenState extends State<ScannerScreen> {
+class _ScannerScreenState extends ConsumerState<ScannerScreen> {
   late final MobileScannerController _controller =
       widget.controller ??
       MobileScannerController(formats: const [BarcodeFormat.qrCode], returnImage: true, autoZoom: true);
@@ -54,13 +57,21 @@ class _ScannerScreenState extends State<ScannerScreen> {
     unawaited(HapticFeedback.mediumImpact());
     setState(() => _flash = true);
     final frame = capture.image;
-    final snapshot = frame == null ? null : await QrSnapshot.crop(frame, barcode.corners);
+    // The full camera frame is kept only when explicitly enabled; otherwise only the code is cropped
+    final fullFrame = (ref.read(localSettingsProvider).value?.fullFrameSnapshots ?? false) && frame != null;
+    final snapshot = frame == null ? null : (fullFrame ? frame : await QrSnapshot.crop(frame, barcode.corners));
     final result = ScanResult(
       payload: PayloadClassifier.classify(barcode.rawValue!),
       scannedAt: DateTime.now().toUtc(),
       source: source,
       snapshot: snapshot,
     );
+    try {
+      await ref.read(scanArchiveProvider).record(result, fullFrame: fullFrame);
+      ref.read(historyRevisionProvider.notifier).bump();
+    } on Object catch (error) {
+      debugPrint('Scan could not be archived: ${error.runtimeType}');
+    }
     if (!mounted) {
       return;
     }
@@ -101,6 +112,16 @@ class _ScannerScreenState extends State<ScannerScreen> {
     appBar: AppBar(
       title: const Text('Quisby-Rhinestone'),
       actions: [
+        IconButton(
+          tooltip: 'History',
+          icon: const Icon(Icons.history),
+          onPressed: () => context.push(AppRoutes.history),
+        ),
+        IconButton(
+          tooltip: 'Settings',
+          icon: const Icon(Icons.settings_outlined),
+          onPressed: () => context.push(AppRoutes.settings),
+        ),
         IconButton(
           tooltip: 'Scan from an image',
           icon: const Icon(Icons.photo_library_outlined),

@@ -1,4 +1,5 @@
 import 'package:go_router/go_router.dart';
+import 'package:quisby_rhinestone/features/history/history_detail_screen.dart';
 import 'package:quisby_rhinestone/features/history/history_screen.dart';
 import 'package:quisby_rhinestone/features/payload_result/payload_result_screen.dart';
 import 'package:quisby_rhinestone/features/scanner/scan_result.dart';
@@ -22,7 +23,16 @@ GoRouter buildRouter({String initialLocation = AppRoutes.scanner}) => GoRouter(
       path: scanResultRoute,
       builder: (context, state) => PayloadResultScreen(result: state.extra! as ScanResult),
     ),
-    GoRoute(path: AppRoutes.history, builder: (context, state) => const HistoryScreen()),
+    GoRoute(
+      path: AppRoutes.history,
+      builder: (context, state) => const HistoryScreen(),
+      routes: [
+        GoRoute(
+          path: ':id',
+          builder: (context, state) => HistoryDetailScreen(entryId: state.pathParameters['id']!),
+        ),
+      ],
+    ),
     GoRoute(
       path: AppRoutes.settings,
       builder: (context, state) => const SettingsScreen(),

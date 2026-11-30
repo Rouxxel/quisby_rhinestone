@@ -17,7 +17,8 @@ class DamaskBackground extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    return ColoredBox(
+    // A Material (not a ColoredBox) so list tiles and switches on top keep their ink splashes
+    return Material(
       color: theme.colorScheme.surface,
       child: CustomPaint(painter: _DamaskPainter(theme.ornaments, tile), child: child),
     );

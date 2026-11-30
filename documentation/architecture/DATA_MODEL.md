@@ -280,6 +280,8 @@ Represents a local artifact file such as a screenshot or thumbnail.
 
 ### 7.4 SQLite schema expectations
 
+The implemented schema (version 1, `mobile/lib/data/database/app_database.dart`) uses the tables `scan_entries`, `analysis_report_copies`, `analysis_indicators`, `redirect_hops`, `local_artifacts`, `scan_process_events`, and `export_jobs`, with incremental auto-vacuum enabled. The relational shape below is the original minimal design; the implementation names the report table `analysis_report_copies`, stores artifact paths relative to the private artifacts directory, and records SHA-256, dimensions, and a storage class (`retained` or `cache`) per artifact.
+
 The implementation should use normal SQLite capabilities:
 
 - foreign keys with cascading deletion where appropriate
