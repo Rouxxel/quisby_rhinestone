@@ -13,10 +13,7 @@ import 'package:quisby_rhinestone/features/storage_management/data_storage_scree
 Widget _app(String location) => ProviderScope(
   overrides: [
     appConfigProvider.overrideWithValue(
-      AppConfig.parse(
-        environment: 'development',
-        apiBaseUrl: 'http://localhost:8000',
-      ),
+      AppConfig.parse(environment: 'development', apiBaseUrl: 'http://localhost:8000'),
     ),
   ],
   child: QuisbyRhinestoneApp(initialLocation: location),

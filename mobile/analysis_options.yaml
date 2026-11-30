@@ -19,3 +19,6 @@ linter:
     public_member_api_docs: false
     # Keep long, readable lines for user-facing strings and explanations.
     lines_longer_than_80_chars: false
+
+formatter:
+  page_width: 120

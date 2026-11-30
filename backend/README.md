@@ -227,6 +227,7 @@ Coverage must stay at or above 80%. Tests use an in-memory Redis replacement (`f
 | `GET` | `/api/v1/analyses/{analysisId}` | Status and, once completed, the report |
 | `GET` | `/api/v1/analyses/{analysisId}/screenshot` | Temporary screenshot (image bytes only) |
 | `GET` | `/api/v1/health` | Service and component availability |
+| `GET` | `/favicon.ico` | Browser tab icon (the app emblem); not part of the OpenAPI schema |
 
 ```bash
 curl -X POST http://localhost:8000/api/v1/analyses   -H "Content-Type: application/json"   -d '{"url": "https://example.com/path"}'

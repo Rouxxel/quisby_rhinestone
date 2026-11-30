@@ -12,10 +12,7 @@ Future<void> main() async {
   final directories = await AppDirectories.resolve();
   runApp(
     ProviderScope(
-      overrides: [
-        appConfigProvider.overrideWithValue(config),
-        appDirectoriesProvider.overrideWithValue(directories),
-      ],
+      overrides: [appConfigProvider.overrideWithValue(config), appDirectoriesProvider.overrideWithValue(directories)],
       child: const QuisbyRhinestoneApp(),
     ),
   );

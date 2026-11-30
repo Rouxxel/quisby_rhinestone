@@ -15,14 +15,11 @@ enum AppEnvironment {
   development,
   production;
 
-  static AppEnvironment parse(String value) =>
-      switch (value.trim().toLowerCase()) {
-        'development' || 'dev' => AppEnvironment.development,
-        'production' || 'prod' => AppEnvironment.production,
-        _ => throw ConfigurationException(
-          'Unknown APP_ENV "$value". Use "development" or "production".',
-        ),
-      };
+  static AppEnvironment parse(String value) => switch (value.trim().toLowerCase()) {
+    'development' || 'dev' => AppEnvironment.development,
+    'production' || 'prod' => AppEnvironment.production,
+    _ => throw ConfigurationException('Unknown APP_ENV "$value". Use "development" or "production".'),
+  };
 }
 
 class ConfigurationException implements Exception {
@@ -39,14 +36,8 @@ class AppConfig {
 
   /// Reads `APP_ENV` and `API_BASE_URL` from `--dart-define` values.
   factory fromEnvironment() => AppConfig.parse(
-    environment: const String.fromEnvironment(
-      'APP_ENV',
-      defaultValue: 'development',
-    ),
-    apiBaseUrl: const String.fromEnvironment(
-      'API_BASE_URL',
-      defaultValue: defaultDevelopmentApiBaseUrl,
-    ),
+    environment: const String.fromEnvironment('APP_ENV', defaultValue: 'development'),
+    apiBaseUrl: const String.fromEnvironment('API_BASE_URL', defaultValue: defaultDevelopmentApiBaseUrl),
   );
 
   /// Validates raw values and builds a configuration.
@@ -57,33 +48,20 @@ class AppConfig {
     final env = AppEnvironment.parse(environment);
     final uri = Uri.tryParse(apiBaseUrl.trim());
     if (uri == null || !uri.hasScheme || uri.host.isEmpty) {
-      throw ConfigurationException(
-        'API_BASE_URL "$apiBaseUrl" is not an absolute URL.',
-      );
+      throw ConfigurationException('API_BASE_URL "$apiBaseUrl" is not an absolute URL.');
     }
     if (uri.scheme != 'https' && uri.scheme != 'http') {
-      throw const ConfigurationException(
-        'API_BASE_URL must use https (or http for local development).',
-      );
+      throw const ConfigurationException('API_BASE_URL must use https (or http for local development).');
     }
-    if (uri.userInfo.isNotEmpty ||
-        uri.hasQuery ||
-        uri.hasFragment ||
-        (uri.path.isNotEmpty && uri.path != '/')) {
-      throw const ConfigurationException(
-        'API_BASE_URL must be an origin such as https://api.example.org.',
-      );
+    if (uri.userInfo.isNotEmpty || uri.hasQuery || uri.hasFragment || (uri.path.isNotEmpty && uri.path != '/')) {
+      throw const ConfigurationException('API_BASE_URL must be an origin such as https://api.example.org.');
     }
     if (uri.scheme == 'http') {
       if (env == AppEnvironment.production) {
-        throw const ConfigurationException(
-          'Production builds require an https API_BASE_URL.',
-        );
+        throw const ConfigurationException('Production builds require an https API_BASE_URL.');
       }
       if (!isLocalHost(uri.host)) {
-        throw const ConfigurationException(
-          'Plain http is only allowed for local development hosts.',
-        );
+        throw const ConfigurationException('Plain http is only allowed for local development hosts.');
       }
     }
     return AppConfig(
@@ -103,15 +81,10 @@ class AppConfig {
   /// Whether [host] is a loopback, emulator, link-local, private, or `.local` host.
   static bool isLocalHost(String host) {
     final name = host.toLowerCase();
-    if (name == 'localhost' ||
-        name.endsWith('.local') ||
-        name == '10.0.2.2' ||
-        name == '10.0.3.2') {
+    if (name == 'localhost' || name.endsWith('.local') || name == '10.0.2.2' || name == '10.0.3.2') {
       return true;
     }
-    final address = InternetAddress.tryParse(
-      name.replaceAll('[', '').replaceAll(']', ''),
-    );
+    final address = InternetAddress.tryParse(name.replaceAll('[', '').replaceAll(']', ''));
     if (address == null) {
       return false;
     }

@@ -175,6 +175,7 @@ class EndpointsSettings(_StrictModel):
     create_analysis: EndpointSettings
     get_analysis: EndpointSettings
     get_analysis_screenshot: EndpointSettings
+    favicon: EndpointSettings
 
 
 class AnalysisSettings(_StrictModel):

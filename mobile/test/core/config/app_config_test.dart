@@ -9,39 +9,21 @@ void main() {
     });
 
     test('rejects unknown names', () {
-      expect(
-        () => AppEnvironment.parse('staging'),
-        throwsA(isA<ConfigurationException>()),
-      );
+      expect(() => AppEnvironment.parse('staging'), throwsA(isA<ConfigurationException>()));
     });
   });
 
   group('AppConfig.parse', () {
     test('production with https', () {
-      final config = AppConfig.parse(
-        environment: 'production',
-        apiBaseUrl: 'https://api.quisby-rhinestone.test/',
-      );
+      final config = AppConfig.parse(environment: 'production', apiBaseUrl: 'https://api.quisby-rhinestone.test/');
       expect(config.isProduction, isTrue);
-      expect(
-        config.apiBaseUrl.toString(),
-        'https://api.quisby-rhinestone.test',
-      );
+      expect(config.apiBaseUrl.toString(), 'https://api.quisby-rhinestone.test');
     });
 
     test('production rejects http', () {
       expect(
-        () => AppConfig.parse(
-          environment: 'production',
-          apiBaseUrl: 'http://localhost:8000',
-        ),
-        throwsA(
-          isA<ConfigurationException>().having(
-            (e) => e.message,
-            'message',
-            contains('https'),
-          ),
-        ),
+        () => AppConfig.parse(environment: 'production', apiBaseUrl: 'http://localhost:8000'),
+        throwsA(isA<ConfigurationException>().having((e) => e.message, 'message', contains('https'))),
       );
     });
 
@@ -55,21 +37,11 @@ void main() {
       'http://[::1]:8000',
     ]) {
       test('development allows http for local host $url', () {
-        expect(
-          AppConfig.parse(
-            environment: 'development',
-            apiBaseUrl: url,
-          ).environment,
-          AppEnvironment.development,
-        );
+        expect(AppConfig.parse(environment: 'development', apiBaseUrl: url).environment, AppEnvironment.development);
       });
     }
 
-    for (final url in [
-      'http://api.quisby-rhinestone.test',
-      'http://8.8.8.8',
-      'http://172.32.0.1',
-    ]) {
+    for (final url in ['http://api.quisby-rhinestone.test', 'http://8.8.8.8', 'http://172.32.0.1']) {
       test('development rejects http for public host $url', () {
         expect(
           () => AppConfig.parse(environment: 'development', apiBaseUrl: url),
@@ -99,17 +71,11 @@ void main() {
     test('fromEnvironment uses development defaults', () {
       final config = AppConfig.fromEnvironment();
       expect(config.environment, AppEnvironment.development);
-      expect(
-        config.apiBaseUrl.toString(),
-        AppConfig.defaultDevelopmentApiBaseUrl,
-      );
+      expect(config.apiBaseUrl.toString(), AppConfig.defaultDevelopmentApiBaseUrl);
     });
 
     test('exception has readable text', () {
-      expect(
-        const ConfigurationException('x').toString(),
-        'ConfigurationException: x',
-      );
+      expect(const ConfigurationException('x').toString(), 'ConfigurationException: x');
     });
   });
 }

@@ -15,23 +15,12 @@ abstract final class AppRoutes {
 GoRouter buildRouter({String initialLocation = AppRoutes.scanner}) => GoRouter(
   initialLocation: initialLocation,
   routes: [
-    GoRoute(
-      path: AppRoutes.scanner,
-      builder: (context, state) => const ScannerScreen(),
-    ),
-    GoRoute(
-      path: AppRoutes.history,
-      builder: (context, state) => const HistoryScreen(),
-    ),
+    GoRoute(path: AppRoutes.scanner, builder: (context, state) => const ScannerScreen()),
+    GoRoute(path: AppRoutes.history, builder: (context, state) => const HistoryScreen()),
     GoRoute(
       path: AppRoutes.settings,
       builder: (context, state) => const SettingsScreen(),
-      routes: [
-        GoRoute(
-          path: 'data-storage',
-          builder: (context, state) => const DataStorageScreen(),
-        ),
-      ],
+      routes: [GoRoute(path: 'data-storage', builder: (context, state) => const DataStorageScreen())],
     ),
   ],
 );

@@ -45,3 +45,13 @@ async def test_docs_can_be_disabled(monkeypatch: pytest.MonkeyPatch) -> None:
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://testserver") as client:
         assert (await client.get("/docs")).status_code == 404
         assert (await client.get("/openapi.json")).status_code == 404
+
+
+async def test_favicon_is_served(client: AsyncClient) -> None:
+    response = await client.get(settings.endpoints.favicon.full_path)
+    assert response.status_code == 200
+    assert response.headers["content-type"] == "image/x-icon"
+    assert response.headers["cache-control"] == "public, max-age=86400"
+    assert response.content[:4] == b"\x00\x00\x01\x00"
+    paths = (await client.get("/openapi.json")).json()["paths"]
+    assert settings.endpoints.favicon.full_path not in paths

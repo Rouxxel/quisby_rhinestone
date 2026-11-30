@@ -8,8 +8,7 @@ import 'package:flutter/services.dart';
 /// * Android: nothing to do at runtime; `res/xml/data_extraction_rules.xml` and
 ///   `res/xml/backup_rules.xml` exclude the database and file domains.
 class BackupExclusion {
-  new({MethodChannel? channel, this._platform})
-    : _channel = channel ?? const MethodChannel(channelName);
+  new({MethodChannel? channel, this._platform}) : _channel = channel ?? const MethodChannel(channelName);
 
   static const channelName = 'io.github.rouxxel.quisbyrhinestone/backup';
 
@@ -27,9 +26,7 @@ class BackupExclusion {
       return false;
     }
     try {
-      final applied = await _channel.invokeMethod<bool>('excludeFromBackup', {
-        'path': path,
-      });
+      final applied = await _channel.invokeMethod<bool>('excludeFromBackup', {'path': path});
       return applied ?? false;
     } on PlatformException catch (error) {
       debugPrint('Backup exclusion failed (${error.code})');

@@ -32,6 +32,7 @@ from slowapi.errors import RateLimitExceeded  # noqa: E402
 # Other files imports
 from src.api_endpoints.routers.analyses_router import router as analyses_router  # noqa: E402
 from src.api_endpoints.routers.health_router import router as health_router  # noqa: E402
+from src.api_endpoints.routers.static_router import router as static_router  # noqa: E402
 from src.core_specs.configuration.config_loader import settings  # noqa: E402
 from src.resources.cache.redis_client import redis_manager  # noqa: E402
 from src.utils.custom_logger import LOG_FILE, log_handler  # noqa: E402
@@ -95,6 +96,7 @@ def create_app() -> FastAPI:
     # Routers
     application.include_router(health_router)
     application.include_router(analyses_router)
+    application.include_router(static_router)
     return application
 
 

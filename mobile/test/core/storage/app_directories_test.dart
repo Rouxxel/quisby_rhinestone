@@ -21,18 +21,14 @@ class RecordingBackupExclusion extends BackupExclusion {
 void main() {
   late Directory sandbox;
 
-  setUp(
-    () async => sandbox = await Directory.systemTemp.createTemp('qr-dirs-'),
-  );
+  setUp(() async => sandbox = await Directory.systemTemp.createTemp('qr-dirs-'));
   tearDown(() => sandbox.delete(recursive: true));
 
-  Future<AppDirectories> resolve(RecordingBackupExclusion exclusion) =>
-      AppDirectories.resolve(
-        supportDirectory: () async =>
-            Directory(p.join(sandbox.path, 'support')),
-        temporaryDirectory: () async => Directory(p.join(sandbox.path, 'tmp')),
-        backupExclusion: exclusion,
-      );
+  Future<AppDirectories> resolve(RecordingBackupExclusion exclusion) => AppDirectories.resolve(
+    supportDirectory: () async => Directory(p.join(sandbox.path, 'support')),
+    temporaryDirectory: () async => Directory(p.join(sandbox.path, 'tmp')),
+    backupExclusion: exclusion,
+  );
 
   test('creates the private directory layout', () async {
     final directories = await resolve(RecordingBackupExclusion());
@@ -46,41 +42,23 @@ void main() {
       expect(directory.existsSync(), isTrue, reason: directory.path);
     }
     expect(p.basename(directories.root.path), AppDirectories.rootName);
-    expect(
-      p.isWithin(directories.root.path, directories.database.path),
-      isTrue,
-    );
+    expect(p.isWithin(directories.root.path, directories.database.path), isTrue);
   });
 
   test('excludes every persistent directory from backups', () async {
     final exclusion = RecordingBackupExclusion();
     final directories = await resolve(exclusion);
-    expect(
-      exclusion.excluded,
-      directories.backupExcluded.map((d) => d.path).toList(),
-    );
+    expect(exclusion.excluded, directories.backupExcluded.map((d) => d.path).toList());
     expect(exclusion.excluded, isNot(contains(directories.temporary.path)));
   });
 
   test('owns only paths inside application directories', () async {
     final directories = await resolve(RecordingBackupExclusion());
-    expect(
-      directories.owns(p.join(directories.artifacts.path, 'shot.jpg')),
-      isTrue,
-    );
-    expect(
-      directories.owns(p.join(directories.temporary.path, 'x', 'y.tmp')),
-      isTrue,
-    );
+    expect(directories.owns(p.join(directories.artifacts.path, 'shot.jpg')), isTrue);
+    expect(directories.owns(p.join(directories.temporary.path, 'x', 'y.tmp')), isTrue);
     expect(directories.owns(directories.root.path), isFalse);
-    expect(
-      directories.owns(p.join(directories.root.path, '..', 'outside.txt')),
-      isFalse,
-    );
-    expect(
-      directories.owns(p.join(sandbox.path, 'support', 'other_app', 'file')),
-      isFalse,
-    );
+    expect(directories.owns(p.join(directories.root.path, '..', 'outside.txt')), isFalse);
+    expect(directories.owns(p.join(sandbox.path, 'support', 'other_app', 'file')), isFalse);
     expect(directories.owns('/etc/passwd'), isFalse);
   });
 

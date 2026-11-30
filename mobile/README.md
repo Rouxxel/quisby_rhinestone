@@ -93,3 +93,5 @@ Linting uses `very_good_analysis` with strict casts, inference, and raw types. D
 - [Data model](../documentation/architecture/DATA_MODEL.md)
 - [API specification](../documentation/architecture/API_SPEC.md)
 - [Privacy design](../documentation/privacy/PRIVACY.md)
+- [Design system](docs/DESIGN_SYSTEM.md)
+- [Asset register](assets/ASSETS.md)

@@ -28,6 +28,7 @@ dependencies:
   uuid: ^4.6.0
 
 dev_dependencies:
+  flutter_native_splash: ^2.4.8
   flutter_test:
     sdk: flutter
   mocktail: ^1.0.5
@@ -36,3 +37,21 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
+
+  # Bundled Open Font License typefaces (licenses in each folder); no runtime font fetching.
+  fonts:
+    - family: PlayfairDisplay
+      fonts:
+        - asset: assets/fonts/PlayfairDisplay/PlayfairDisplay-Variable.ttf
+        - asset: assets/fonts/PlayfairDisplay/PlayfairDisplay-Italic-Variable.ttf
+          style: italic
+    - family: EBGaramond
+      fonts:
+        - asset: assets/fonts/EBGaramond/EBGaramond-Variable.ttf
+        - asset: assets/fonts/EBGaramond/EBGaramond-Italic-Variable.ttf
+          style: italic
+    - family: CinzelDecorative
+      fonts:
+        - asset: assets/fonts/CinzelDecorative/CinzelDecorative-Regular.ttf
+        - asset: assets/fonts/CinzelDecorative/CinzelDecorative-Bold.ttf
+          weight: 700

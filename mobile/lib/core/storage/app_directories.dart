@@ -43,8 +43,7 @@ class AppDirectories {
     Future<Directory> Function()? temporaryDirectory,
     BackupExclusion? backupExclusion,
   }) async {
-    final support =
-        await (supportDirectory ?? getApplicationSupportDirectory)();
+    final support = await (supportDirectory ?? getApplicationSupportDirectory)();
     final temp = await (temporaryDirectory ?? getTemporaryDirectory)();
     final root = Directory(p.join(support.path, rootName));
     final directories = AppDirectories(
@@ -54,10 +53,7 @@ class AppDirectories {
       exports: Directory(p.join(root.path, 'exports')),
       temporary: Directory(p.join(temp.path, rootName)),
     );
-    for (final directory in [
-      ...directories.backupExcluded,
-      directories.temporary,
-    ]) {
+    for (final directory in [...directories.backupExcluded, directories.temporary]) {
       await directory.create(recursive: true);
     }
     final exclusion = backupExclusion ?? BackupExclusion();

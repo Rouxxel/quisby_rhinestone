@@ -1,0 +1,3 @@
+tags:
+  golden:
+    # Goldens depend on platform font rasterization; see test/design/ornaments_golden_test.dart
