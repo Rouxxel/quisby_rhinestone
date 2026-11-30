@@ -1,0 +1,968 @@
+# Architecture
+
+## Safe QR Scanner
+
+**Document status:** Initial target architecture  
+**Scope:** Mobile application, backend API, asynchronous analysis pipeline, sandboxed browser execution, storage, security controls
+
+---
+
+## 1. Architectural overview
+
+Safe QR Scanner is composed of three primary trust zones:
+
+1. **Mobile client** — scans and classifies QR payloads, displays reports, and never automatically acts on scanned content.
+2. **API/control plane** — validates requests, creates analysis jobs, applies abuse controls, stores metadata, and returns sanitized results.
+3. **Sandbox execution plane** — opens untrusted URLs in disposable, isolated browser environments and extracts limited evidence.
+
+The most important boundary is between the control plane and the sandbox execution plane. The public API must never directly execute untrusted web content in its own process or container.
+
+```text
+┌─────────────────────────────────────────────────────────────────┐
+│ Mobile application                                              │
+│                                                                 │
+│  Camera scanner → Payload classifier → Result/report interface  │
+│                          │                                      │
+│                          │ HTTPS, URL only                      │
+└──────────────────────────┼──────────────────────────────────────┘
+                           │
+                           ▼
+┌─────────────────────────────────────────────────────────────────┐
+│ API / control plane                                             │
+│                                                                 │
+│  REST API → validation → rate limiting → job creation           │
+│       │                                  │                      │
+│       │                                  ▼                      │
+│       │                         Analysis metadata store         │
+│       │                                  │                      │
+│       └────── status/results ◄───────────┘                      │
+│                          │                                      │
+│                          ▼                                      │
+│                      Job queue                                  │
+└──────────────────────────┼──────────────────────────────────────┘
+                           │
+                           ▼
+┌─────────────────────────────────────────────────────────────────┐
+│ Sandbox execution plane                                         │
+│                                                                 │
+│  Worker → disposable browser container/microVM → target URL     │
+│       │                                                         │
+│       ├─ screenshot                                             │
+│       ├─ redirect/TLS/HTTP metadata                             │
+│       ├─ behavior indicators                                    │
+│       └─ threat-intelligence enrichment                         │
+│                                                                 │
+│  Browser artifacts and downloads remain inside the sandbox.     │
+└─────────────────────────────────────────────────────────────────┘
+```
+
+---
+
+## 2. Design goals
+
+### 2.1 Security goals
+
+- Scanning a QR code must never execute or invoke its contents on the phone.
+- Untrusted active content must execute only in the sandbox execution plane.
+- The API/control plane must not become a general-purpose proxy.
+- Every redirect hop must be validated, not merely the initially submitted URL.
+- Sandbox workers must have no access to user devices, cloud metadata services, internal networks, or persistent secrets.
+- Analysis artifacts must expire automatically.
+
+### 2.2 Product goals
+
+- Local payload classification should be immediate.
+- Remote URL analysis should normally complete within 10–30 seconds.
+- The user should see understandable progress and a clear final report.
+- Failure should be represented as uncertainty, never as safety.
+
+### 2.3 Operational goals
+
+- Analysis jobs must be horizontally scalable.
+- Malicious or hung pages must not block unrelated jobs.
+- Browser workers should be disposable and replaceable.
+- The system should support a low-cost MVP deployment and a more strongly isolated production deployment.
+
+---
+
+## 3. Mobile application architecture
+
+### 3.1 Responsibilities
+
+The mobile client is responsible for:
+
+- Camera access and QR detection
+- Payload decoding and local classification
+- Displaying raw and interpreted payload information
+- Local static URL heuristics
+- User consent before every external action
+- Communication with the backend analysis API
+- Polling or otherwise retrieving analysis status/results
+- Rendering reports and screenshots safely
+- Optional local-only scan history
+
+The mobile client is not responsible for:
+
+- Executing target web content
+- Rendering untrusted HTML or JavaScript as a live page
+- Determining absolute safety
+- Downloading target files
+- Deeply crawling websites
+
+### 3.2 Recommended module structure
+
+```text
+lib/
+├── main.dart
+├── app/
+│   ├── app.dart
+│   ├── theme.dart
+│   └── router.dart
+├── core/
+│   ├── api/
+│   │   ├── analysis_api_client.dart
+│   │   └── api_exception.dart
+│   ├── models/
+│   │   ├── qr_payload.dart
+│   │   ├── analysis_job.dart
+│   │   └── analysis_report.dart
+│   ├── privacy/
+│   └── utils/
+├── features/
+│   ├── scanner/
+│   │   ├── scanner_screen.dart
+│   │   └── scanner_controller.dart
+│   ├── payload_result/
+│   │   ├── payload_result_screen.dart
+│   │   └── payload_classifier.dart
+│   ├── analysis/
+│   │   ├── analysis_progress_screen.dart
+│   │   ├── analysis_report_screen.dart
+│   │   └── analysis_controller.dart
+│   ├── history/
+│   └── settings/
+└── l10n/                         # when localization is added
+```
+
+This structure can remain simple for the MVP but prevents all product logic from accumulating in one widget file.
+
+### 3.3 Payload classification pipeline
+
+Classification should occur entirely on-device:
+
+```text
+Raw QR string
+    ↓
+Trim/control-character inspection
+    ↓
+Known-format parsers
+    ├─ HTTP/HTTPS URL
+    ├─ WIFI:
+    ├─ tel:
+    ├─ sms:/smsto:
+    ├─ mailto:
+    ├─ geo:
+    ├─ MECARD/vCard
+    ├─ calendar data
+    ├─ payment/deep-link URI
+    └─ unknown
+    ↓
+Structured QrPayload model
+    ↓
+Type-specific result screen
+```
+
+Classification must be side-effect free. Parsing a URI must not invoke it.
+
+### 3.4 Mobile security controls
+
+- Never call platform URL/opening APIs automatically.
+- Require explicit user action for external opens.
+- Require an additional warning for suspicious/high-risk results.
+- Use HTTPS only for backend communication.
+- Do not log full sensitive payloads in production builds.
+- Store history only locally unless explicit sync is later added.
+- Redact Wi-Fi passwords and token-like secrets by default.
+- Prefer platform secure storage only if future secrets or tokens are necessary.
+
+### 3.5 API communication model
+
+The mobile app should use a small API client abstraction rather than scattering HTTP logic across widgets.
+
+Recommended flow:
+
+```text
+POST /api/v1/analyses
+    → returns analysis id and initial state
+
+GET /api/v1/analyses/{id}
+    → poll with backoff until completed/failed/expired
+
+GET /api/v1/analyses/{id}/screenshot
+    → retrieve screenshot separately if not embedded in report response
+```
+
+Polling is sufficient for the MVP. Server-sent events or WebSockets can be considered later but are not necessary.
+
+---
+
+## 4. Backend control-plane architecture
+
+### 4.1 Responsibilities
+
+The API/control plane is responsible for:
+
+- Accepting analysis requests
+- Validating request shape, URL syntax, size, and scheme
+- Applying rate limits and abuse controls
+- Canonicalizing URLs where appropriate
+- Creating analysis jobs
+- Publishing jobs to a queue
+- Storing analysis status and metadata
+- Retrieving worker results
+- Serving sanitized reports and screenshots
+- Expiring artifacts
+
+It must not directly browse untrusted destinations.
+
+### 4.2 Recommended backend module structure
+
+```text
+backend/
+├── main.py
+├── src/
+│   ├── api/
+│   │   ├── routes/
+│   │   │   ├── health.py
+│   │   │   └── analyses.py
+│   │   └── dependencies.py
+│   ├── models/
+│   │   ├── analysis_requests.py
+│   │   ├── analysis_results.py
+│   │   └── enums.py
+│   ├── services/
+│   │   ├── analysis_job_service.py
+│   │   ├── canonical_url_service.py
+│   │   ├── risk_scoring_service.py
+│   │   ├── threat_intel_service.py
+│   │   └── artifact_service.py
+│   ├── security/
+│   │   ├── url_policy.py
+│   │   ├── network_policy.py
+│   │   └── abuse_controls.py
+│   ├── queue/
+│   │   ├── producer.py
+│   │   └── settings.py
+│   ├── workers/
+│   │   ├── analysis_worker.py
+│   │   ├── browser_session.py
+│   │   ├── evidence_extractor.py
+│   │   └── sandbox_runner.py
+│   ├── storage/
+│   │   ├── metadata_store.py
+│   │   └── artifact_store.py
+│   └── core/
+│       ├── config.py
+│       └── logging.py
+└── tests/
+```
+
+The exact folder naming can be adapted to the existing template, but the separation of concerns should remain.
+
+### 4.3 Control-plane trust assumptions
+
+The API server is trusted to validate requests and coordinate work, but it is not trusted as a browser execution environment. Compromise of a sandbox worker should not imply compromise of the API host, database credentials, or unrelated infrastructure.
+
+The worker should not need access to:
+
+- API admin credentials
+- Cloud instance metadata services
+- Private service subnets
+- User-device data
+- Long-lived signing keys
+- Production databases containing unrelated data
+
+---
+
+## 5. API design
+
+### 5.1 Create analysis
+
+```http
+POST /api/v1/analyses
+Content-Type: application/json
+```
+
+```json
+{
+  "url": "https://example.com/path"
+}
+```
+
+Successful response:
+
+```json
+{
+  "analysisId": "01JEXAMPLE",
+  "status": "queued",
+  "createdAt": "2026-11-30T12:00:00Z",
+  "expiresAt": "2026-11-30T12:30:00Z"
+}
+```
+
+Validation errors:
+
+```json
+{
+  "detail": "Only http and https URLs are supported.",
+  "code": "unsupported_url_scheme"
+}
+```
+
+### 5.2 Get analysis status/result
+
+```http
+GET /api/v1/analyses/{analysisId}
+```
+
+Example completed response:
+
+```json
+{
+  "analysisId": "01JEXAMPLE",
+  "status": "completed",
+  "inputUrl": "https://short.example/abc",
+  "finalUrl": "https://destination.example/login",
+  "riskScore": 72,
+  "riskLevel": "high",
+  "summary": "This link hides its destination through redirects and appears to request account credentials.",
+  "redirects": [
+    {
+      "url": "https://short.example/abc",
+      "status": 302
+    },
+    {
+      "url": "https://destination.example/login",
+      "status": 200
+    }
+  ],
+  "tls": {
+    "valid": true,
+    "issuer": "Example CA",
+    "expiresAt": "2027-01-01T00:00:00Z"
+  },
+  "page": {
+    "title": "Sign in",
+    "requestsCredentials": true,
+    "requestsPaymentInformation": false
+  },
+  "indicators": [
+    {
+      "code": "redirect_chain",
+      "severity": "medium",
+      "message": "The link redirects before reaching its final destination."
+    },
+    {
+      "code": "credential_form",
+      "severity": "high",
+      "message": "The final page appears to request account credentials."
+    }
+  ],
+  "threatIntel": {
+    "matches": [],
+    "sourcesChecked": ["urlhaus"]
+  },
+  "screenshotUrl": "/api/v1/analyses/01JEXAMPLE/screenshot",
+  "startedAt": "2026-11-30T12:00:02Z",
+  "completedAt": "2026-11-30T12:00:18Z",
+  "expiresAt": "2026-11-30T12:30:00Z"
+}
+```
+
+### 5.3 Get screenshot
+
+```http
+GET /api/v1/analyses/{analysisId}/screenshot
+```
+
+The screenshot endpoint should return an image with strict content-type handling. It must never proxy HTML or active content from the target page.
+
+### 5.4 Health
+
+```http
+GET /api/v1/health
+```
+
+Should expose service liveness and queue/storage availability without revealing internal topology.
+
+### 5.5 Status values
+
+Recommended job states:
+
+- `queued`
+- `running`
+- `completed`
+- `failed`
+- `expired`
+- `rejected`
+
+Recommended risk levels:
+
+- `high`
+- `suspicious`
+- `no_major_indicators`
+- `unknown`
+
+---
+
+## 6. Analysis pipeline
+
+A complete analysis should proceed as follows:
+
+```text
+1. Receive POST /analyses
+2. Validate request size and URL syntax
+3. Reject unsupported schemes
+4. Canonicalize URL for deduplication while preserving original input
+5. Perform initial network-policy validation
+6. Create analysis metadata record
+7. Enqueue job
+8. Worker claims job
+9. Worker creates isolated browser session
+10. Browser navigation begins
+11. Every redirect is observed and validated
+12. Evidence collection runs until completion, timeout, or policy violation
+13. Worker extracts passive evidence
+14. Threat-intelligence enrichment runs
+15. Risk scoring service combines indicators
+16. Report metadata and screenshot reference are stored
+17. Sandbox/browser state is destroyed
+18. API serves sanitized result to client
+19. Artifacts expire after configured retention period
+```
+
+### 6.1 Evidence categories
+
+Evidence should be grouped into clear categories:
+
+#### Destination evidence
+
+- Original host
+- Final host
+- Redirect count
+- Cross-domain redirects
+- URL shortener use
+- IP-literal host
+- unusual port
+- embedded credentials
+- internationalized/punycode domain
+
+#### Transport evidence
+
+- HTTPS versus HTTP
+- certificate validity
+- certificate expiration
+- issuer summary
+- mixed-content indicators where detectable
+
+#### Page-behavior evidence
+
+- credential/password form fields
+- payment card fields
+- one-time-password fields
+- download attempts
+- permission prompts
+- popups/redirect loops
+- obfuscated scripts
+- hidden iframes
+- clipboard or notification abuse where detectable
+
+#### Reputation evidence
+
+- malicious URL match
+- malicious domain match
+- phishing feed match
+- malware-hosting feed match
+- recently observed malicious campaign indicators
+
+#### Content evidence
+
+- page title
+- limited visible text summary
+- screenshot
+- branding inconsistency signals, if implementable without overclaiming
+
+---
+
+## 7. Sandbox execution plane
+
+### 7.1 MVP isolation model
+
+The MVP should use a separate worker process that launches disposable browser instances, preferably inside containers.
+
+Minimum isolation properties:
+
+- Fresh browser profile per job
+- No cookies or browser storage reused across jobs
+- Browser runs as a non-root user
+- Browser process has strict CPU, memory, process count, and runtime limits
+- Temporary filesystem is destroyed after each job
+- Downloads remain inside the sandbox and are never sent to clients
+- No host-sensitive paths are mounted into the browser container
+- No cloud metadata or internal network access
+- Browser outbound traffic passes through controlled egress
+
+### 7.2 Stronger production isolation model
+
+For production, browser execution should ideally be isolated using one or more of:
+
+- gVisor (`runsc`)
+- Kata Containers
+- Firecracker microVMs
+- Separate worker nodes with no access to control-plane secrets
+- Mandatory egress proxying
+- Read-only root filesystems
+- Seccomp/AppArmor/SELinux profiles
+- Dropped Linux capabilities
+
+The system should treat browser compromise as a plausible event. Isolation should assume that malicious JavaScript or a browser exploit may achieve code execution inside the sandbox and then attempt lateral movement.
+
+### 7.3 Worker lifecycle
+
+```text
+Receive job
+    ↓
+Create per-job temporary workspace
+    ↓
+Start isolated browser/context
+    ↓
+Navigate with strict timeout
+    ↓
+Capture evidence
+    ↓
+Close browser
+    ↓
+Destroy profile/workspace/container
+    ↓
+Store sanitized result
+```
+
+Workers should be restartable. If a worker dies, the job should become `failed` or be retried only if the retry cannot amplify abuse.
+
+### 7.4 Artifact policy
+
+Allowed artifacts:
+
+- PNG/JPEG screenshot
+- JSON metadata
+- limited visible-text summary
+- redirect/HTTP/TLS records
+
+Disallowed artifacts:
+
+- Executables or downloaded files
+- Raw HTML as a client-renderable document
+- Active JavaScript
+- Browser cookies/storage state
+- Arbitrary media files from the target site
+
+Downloads may be counted and fingerprinted internally, but they should not be exposed through the client API in the MVP.
+
+---
+
+## 8. SSRF and network-policy architecture
+
+Server-side request forgery protection is essential because users supply arbitrary URLs.
+
+### 8.1 Initial validation
+
+The control plane should reject:
+
+- Non-HTTP(S) schemes
+- Empty or malformed hostnames
+- URLs containing embedded credentials
+- excessively long URLs
+- hostnames that cannot be normalized
+- direct references to loopback, private, link-local, multicast, or otherwise non-public addresses
+
+### 8.2 DNS and redirect validation
+
+Validation must occur throughout navigation, not only before queueing.
+
+Threats to account for:
+
+- DNS records resolving to private or loopback addresses
+- redirect chains that eventually target internal infrastructure
+- DNS rebinding and time-of-check/time-of-use gaps
+- IPv6 forms and unusual IP encodings
+- redirects to non-HTTP(S) schemes
+- redirects to cloud metadata endpoints
+
+### 8.3 Egress enforcement
+
+DNS/IP validation in application code is not sufficient by itself. Outbound traffic from browser workers should pass through an egress control layer.
+
+Recommended controls:
+
+- Force all worker web traffic through an egress proxy
+- Block private, loopback, link-local, and metadata IP ranges at the network layer
+- Deny direct worker access to internal service subnets
+- Rate-limit outbound requests per job
+- Cap total response bytes and analysis duration
+- Consider allowing only TCP ports 80 and 443 for target navigation
+
+The egress proxy is part of the security boundary and should not run inside the untrusted browser container.
+
+---
+
+## 9. Data architecture
+
+### 9.1 Analysis metadata
+
+Example logical model:
+
+```text
+AnalysisJob
+├── id
+├── status
+├── input_url
+├── canonical_url_hash
+├── final_url
+├── risk_score
+├── risk_level
+├── summary
+├── created_at
+├── started_at
+├── completed_at
+├── expires_at
+├── error_code
+└── report_version
+```
+
+Full URLs may contain sensitive query parameters or tokens. Where possible:
+
+- Store canonical URL hashes for deduplication
+- Avoid unnecessary logging of full URLs
+- Apply short retention periods
+- Consider redacting query strings in long-lived telemetry
+
+### 9.2 Evidence and indicators
+
+```text
+AnalysisIndicator
+├── analysis_id
+├── code
+├── category
+├── severity
+├── confidence
+├── message
+└── technical_details
+```
+
+### 9.3 Redirect records
+
+```text
+RedirectRecord
+├── analysis_id
+├── sequence
+├── url
+├── status_code
+└── response_time_ms
+```
+
+### 9.4 Artifacts
+
+Screenshot data should be stored separately from primary metadata.
+
+MVP options:
+
+- Local ephemeral filesystem for single-node development
+- Redis or object storage only if operationally appropriate
+
+Production preference:
+
+- S3-compatible object storage or equivalent
+- Signed, short-lived access URLs or API-mediated retrieval
+- lifecycle expiration rules
+
+### 9.5 Retention
+
+Recommended MVP defaults:
+
+| Data type | Retention |
+|---|---|
+| Analysis metadata | 24 hours or less |
+| Screenshots | 30 minutes to 24 hours |
+| Full target URLs in logs | Avoid whenever possible |
+| Abuse/security events | Limited operational retention with minimization |
+| Local mobile scan history | Controlled by user, stored locally |
+
+Exact retention should be documented in the privacy policy.
+
+---
+
+## 10. Risk scoring architecture
+
+Risk scoring should combine independent indicators rather than rely on one opaque score.
+
+Example categories:
+
+| Category | Example contribution |
+|---|---|
+| Threat-intelligence match | Very high |
+| Credential/payment collection | High |
+| Executable download attempt | High |
+| Hidden redirect destination | Medium |
+| IP-literal host | Medium/high |
+| HTTP rather than HTTPS | Medium |
+| suspicious domain structure | Low/medium |
+| security-header absence | Low or informational |
+| unreachable/timeout | Unknown, not safe |
+
+### 10.1 Score versus confidence
+
+The system should eventually distinguish:
+
+- **Risk:** how dangerous the observed destination appears
+- **Confidence:** how much trustworthy evidence was collected
+
+A failed analysis is not low risk; it is unknown risk.
+
+### 10.2 Explainability
+
+Every score must be accompanied by human-readable reasons. Internal scoring details can remain private, but users should receive enough information to understand the outcome.
+
+### 10.3 No guarantee language
+
+The API should avoid returning fields named or valued as simply `safe`. Use `no_major_indicators` instead.
+
+---
+
+## 11. Threat-intelligence architecture
+
+Threat intelligence should be implemented as an enrichment layer with source isolation.
+
+```text
+Final URL/domain
+    ↓
+ThreatIntelService
+    ├─ URL/domain blocklist source
+    ├─ phishing feed source
+    ├─ malware-hosting source
+    └─ optional commercial reputation provider
+    ↓
+Normalized threat matches
+```
+
+Design requirements:
+
+- Fail closed or degrade explicitly when sources are unavailable
+- Cache negative/positive lookups briefly to reduce third-party load
+- Do not send unnecessary user metadata to third parties
+- Record which sources were checked and when
+- Avoid presenting absence of a match as proof of legitimacy
+
+---
+
+## 12. Authentication and abuse control
+
+### 12.1 MVP
+
+For an unauthenticated mobile app API:
+
+- IP-based rate limiting
+- job concurrency limits
+- per-URL cooldown/deduplication
+- strict request-size limits
+- queue backpressure
+- abuse monitoring
+
+An API key embedded in a mobile app is not a strong secret because it can be extracted. It may still provide lightweight abuse filtering but must not be treated as real authentication.
+
+### 12.2 Later hardening
+
+Potential controls:
+
+- Play Integrity on Android
+- App Attest on iOS
+- short-lived signed challenge tokens
+- optional user accounts if history synchronization is introduced
+- reputation-based rate limiting
+
+---
+
+## 13. Deployment architecture
+
+### 13.1 Development
+
+```text
+docker-compose
+├── api
+├── redis
+├── worker
+└── optional local object storage
+```
+
+The worker may run browser containers in a controlled local setup, but production-grade isolation is difficult to reproduce exactly on every development machine.
+
+### 13.2 MVP production
+
+```text
+HTTPS load balancer / reverse proxy
+              ↓
+        FastAPI service
+              ↓
+     Redis/queue + metadata store
+              ↓
+       sandbox workers
+              ↓
+         egress proxy
+              ↓
+           Internet
+```
+
+### 13.3 Higher-assurance production
+
+```text
+Control plane infrastructure
+├── API nodes
+├── metadata database
+├── object storage
+└── queue
+
+Separate sandbox infrastructure
+├── isolated worker nodes or microVM hosts
+├── no control-plane secrets
+├── restricted network namespace
+├── mandatory egress proxy
+└── aggressive instance replacement/patching
+```
+
+The separation can be logical at first and physical/organizational later.
+
+---
+
+## 14. Observability
+
+### 14.1 Metrics
+
+Useful metrics include:
+
+- analysis requests per minute
+- queue depth
+- job completion time
+- timeout rate
+- worker failure rate
+- browser crash rate
+- SSRF-policy rejection count
+- redirect-count distribution
+- screenshot-generation failures
+- threat-intelligence lookup failures
+- egress bytes per job
+
+### 14.2 Logging
+
+Logs should include job IDs and high-level events, but should avoid unnecessary full URLs, secrets, tokens, or payload contents.
+
+Recommended events:
+
+- job created
+- job rejected and reason category
+- job started
+- navigation completed/failed
+- policy violation category
+- report stored
+- artifact expired/deleted
+
+### 14.3 Alerting
+
+Alert on:
+
+- sustained queue backlog
+- repeated worker compromise/crash indicators
+- unusual egress volume
+- high SSRF rejection volume
+- repeated attempts to reach internal IP ranges
+- threat-intelligence dependency outages
+
+---
+
+## 15. Failure handling
+
+| Failure | Expected behavior |
+|---|---|
+| Camera unavailable | Mobile app explains limitation; no analysis claim |
+| No connectivity | Local classification only; remote report unavailable |
+| Invalid URL scheme | Reject before queueing |
+| Target unreachable | Mark analysis unknown/failed with explanation |
+| DNS failure | Mark unknown/failed |
+| TLS invalid | Record as an indicator; continue only according to policy |
+| Redirect loop | Stop after limit; report behavior |
+| Browser crash | Mark job failed/unknown; destroy worker state |
+| Threat-intel unavailable | Complete partial report but reduce confidence/explain missing source |
+| Screenshot failure | Return report without screenshot; do not fail entire analysis if enough evidence exists |
+| Worker timeout | Terminate browser and report timeout |
+| Queue overload | Return 429/503 style backpressure response |
+
+---
+
+## 16. Security controls summary
+
+### Mobile
+
+- No automatic action on scan
+- Explicit confirmation for external actions
+- HTTPS-only API communication
+- secrets redaction
+- local-only history controls
+
+### API/control plane
+
+- strict schema validation
+- request limits
+- per-client rate limits
+- canonicalization and deduplication
+- no browsing in API process
+- no target artifact passthrough
+- minimized logging
+
+### Queue/worker
+
+- isolated execution
+- fresh browser state per job
+- strict resource limits
+- controlled egress
+- artifact expiration
+- no persistent sensitive credentials
+
+### Infrastructure
+
+- least-privilege networking
+- regular browser/container patching
+- non-root execution
+- hardened runtime profile
+- separation of control and execution planes
+
+---
+
+## 17. Architectural constraints and honest limitations
+
+- A mobile application cannot provide a true VM-like guarantee for web content rendered directly on the device.
+- Remote sandboxing greatly reduces client exposure but cannot make malicious content safe in absolute terms.
+- Automated analysis can miss phishing, scams, malware, or cloaked content.
+- Attackers can serve different content to scanners than to real users.
+- Passive technology fingerprinting cannot reliably prove exploitability.
+- Screenshots may themselves contain offensive or deceptive visual content; they are evidence, not endorsement.
+- A low risk score is not permission to trust the destination blindly.
+
+---
+
+## 18. Open architecture decisions
+
+1. Should the first production worker use ordinary Docker, gVisor, or a microVM runtime?
+2. Should metadata persistence use Redis-only TTL storage for the MVP or PostgreSQL from the beginning?
+3. Should screenshots be served directly through the API or through short-lived object-storage URLs?
+4. Which egress proxy design best fits the deployment target?
+5. Should the service accept only URLs classified client-side, or should it also accept full QR payload text for server-assisted classification?
+6. Should high-risk analyses preserve additional evidence for abuse investigation, and if so under what retention policy?
+7. What report schema version policy should be used so mobile clients and backend can evolve independently?
