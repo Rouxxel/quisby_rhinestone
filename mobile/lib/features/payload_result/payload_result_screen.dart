@@ -1,8 +1,12 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:quisby_rhinestone/app/router.dart';
 import 'package:quisby_rhinestone/core/external_actions.dart';
 import 'package:quisby_rhinestone/design/ornaments/ornaments.dart';
 import 'package:quisby_rhinestone/design/theme.dart';
+import 'package:quisby_rhinestone/features/analysis/analysis_controller.dart';
+import 'package:quisby_rhinestone/features/analysis/analysis_report_screen.dart';
 import 'package:quisby_rhinestone/features/payload_result/confirm_action_dialog.dart';
 import 'package:quisby_rhinestone/features/payload_result/payload.dart';
 import 'package:quisby_rhinestone/features/payload_result/redaction.dart';
@@ -218,6 +222,8 @@ class _PayloadResultScreenState extends ConsumerState<PayloadResultScreen> {
       _ => null,
     };
     return [
+      if (_payload case final UrlPayload url)
+        GiltButton(label: 'Analyze in sandbox', icon: Icons.travel_explore, onPressed: () => _analyze(url)),
       if (open != null && open.$2 != null)
         GiltButton(
           label: open.$1,
@@ -245,6 +251,17 @@ class _PayloadResultScreenState extends ConsumerState<PayloadResultScreen> {
       return;
     }
     await ref.read(externalLauncherProvider).open(uri);
+  }
+
+  /// Remote analysis is always user-initiated and preceded by the disclosure.
+  Future<void> _analyze(UrlPayload url) async {
+    if (!await ensureRemoteDisclosure(context, ref) || !mounted) {
+      return;
+    }
+    await context.push(
+      AppRoutes.analysis,
+      extra: AnalysisRequest(url: url.raw.trim(), scanEntryId: widget.result.entryId),
+    );
   }
 
   Future<void> _copy(String text) async {

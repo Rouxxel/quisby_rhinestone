@@ -60,14 +60,14 @@ class _ScannerScreenState extends ConsumerState<ScannerScreen> {
     // The full camera frame is kept only when explicitly enabled; otherwise only the code is cropped
     final fullFrame = (ref.read(localSettingsProvider).value?.fullFrameSnapshots ?? false) && frame != null;
     final snapshot = frame == null ? null : (fullFrame ? frame : await QrSnapshot.crop(frame, barcode.corners));
-    final result = ScanResult(
+    var result = ScanResult(
       payload: PayloadClassifier.classify(barcode.rawValue!),
       scannedAt: DateTime.now().toUtc(),
       source: source,
       snapshot: snapshot,
     );
     try {
-      await ref.read(scanArchiveProvider).record(result, fullFrame: fullFrame);
+      result = result.withEntryId(await ref.read(scanArchiveProvider).record(result, fullFrame: fullFrame));
       ref.read(historyRevisionProvider.notifier).bump();
     } on Object catch (error) {
       debugPrint('Scan could not be archived: ${error.runtimeType}');

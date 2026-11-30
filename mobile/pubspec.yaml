@@ -33,6 +33,8 @@ dev_dependencies:
   flutter_native_splash: ^2.4.8
   flutter_test:
     sdk: flutter
+  integration_test:
+    sdk: flutter
   mocktail: ^1.0.5
   shared_preferences_platform_interface: ^2.4.2
   sqflite_common_ffi: ^2.4.7
@@ -40,6 +42,10 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
+
+  # Shared with the backend (backend/src/core_specs/catalog/); a test keeps the copies identical.
+  assets:
+    - assets/catalog/indicator_catalog.json
 
   # Bundled Open Font License typefaces (licenses in each folder); no runtime font fetching.
   fonts:

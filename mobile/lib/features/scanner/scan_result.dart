@@ -6,7 +6,7 @@ enum ScanSource { camera, gallery }
 
 /// One scan, handed from the scanner to the result screen.
 class ScanResult {
-  const new({required this.payload, required this.scannedAt, required this.source, this.snapshot});
+  const new({required this.payload, required this.scannedAt, required this.source, this.snapshot, this.entryId});
 
   final QrPayload payload;
   final DateTime scannedAt;
@@ -14,4 +14,10 @@ class ScanResult {
 
   /// Cropped PNG of the QR code (never the full camera frame unless enabled).
   final Uint8List? snapshot;
+
+  /// Local history entry id, or `null` in session-only mode.
+  final String? entryId;
+
+  ScanResult withEntryId(String? id) =>
+      ScanResult(payload: payload, scannedAt: scannedAt, source: source, snapshot: snapshot, entryId: id);
 }

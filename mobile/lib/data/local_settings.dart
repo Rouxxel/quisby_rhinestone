@@ -19,6 +19,7 @@ class LocalSettings {
     this.retention = RetentionPeriod.days30,
     this.artifactCapMb = 50,
     this.fullFrameSnapshots = false,
+    this.remoteDisclosureAccepted = false,
   });
 
   /// `false` means session-only mode: nothing is written to the archive.
@@ -29,6 +30,9 @@ class LocalSettings {
   /// Opt-in: keep the whole camera frame instead of the cropped code.
   final bool fullFrameSnapshots;
 
+  /// The user has read what remote analysis sends (shown before the first submission).
+  final bool remoteDisclosureAccepted;
+
   static const artifactCapChoices = [10, 25, 50, 100, 250];
 
   int get artifactCapBytes => artifactCapMb * 1024 * 1024;
@@ -38,11 +42,13 @@ class LocalSettings {
     RetentionPeriod? retention,
     int? artifactCapMb,
     bool? fullFrameSnapshots,
+    bool? remoteDisclosureAccepted,
   }) => LocalSettings(
     persistenceEnabled: persistenceEnabled ?? this.persistenceEnabled,
     retention: retention ?? this.retention,
     artifactCapMb: artifactCapMb ?? this.artifactCapMb,
     fullFrameSnapshots: fullFrameSnapshots ?? this.fullFrameSnapshots,
+    remoteDisclosureAccepted: remoteDisclosureAccepted ?? this.remoteDisclosureAccepted,
   );
 }
 
@@ -55,7 +61,8 @@ class LocalSettingsStore {
   static const _retention = 'retention_period';
   static const _cap = 'artifact_cap_mb';
   static const _fullFrame = 'full_frame_snapshots';
-  static const Set<String> keys = {_persistence, _retention, _cap, _fullFrame};
+  static const _disclosure = 'remote_disclosure_accepted';
+  static const Set<String> keys = {_persistence, _retention, _cap, _fullFrame, _disclosure};
 
   Future<LocalSettings> load() async {
     const defaults = LocalSettings();
@@ -66,6 +73,7 @@ class LocalSettingsStore {
       retention: RetentionPeriod.values.where((value) => value.name == retention).firstOrNull ?? defaults.retention,
       artifactCapMb: LocalSettings.artifactCapChoices.contains(cap) ? cap! : defaults.artifactCapMb,
       fullFrameSnapshots: await _prefs.getBool(_fullFrame) ?? defaults.fullFrameSnapshots,
+      remoteDisclosureAccepted: await _prefs.getBool(_disclosure) ?? defaults.remoteDisclosureAccepted,
     );
   }
 
@@ -74,6 +82,7 @@ class LocalSettingsStore {
     await _prefs.setString(_retention, settings.retention.name);
     await _prefs.setInt(_cap, settings.artifactCapMb);
     await _prefs.setBool(_fullFrame, settings.fullFrameSnapshots);
+    await _prefs.setBool(_disclosure, settings.remoteDisclosureAccepted);
   }
 
   /// Restores every preference to its default (scan data is untouched).
