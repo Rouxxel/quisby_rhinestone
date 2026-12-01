@@ -1,9 +1,11 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:quisby_rhinestone/core/providers.dart';
 import 'package:quisby_rhinestone/data/artifact_store.dart';
+import 'package:quisby_rhinestone/data/export/export_service.dart';
 import 'package:quisby_rhinestone/data/local_settings.dart';
 import 'package:quisby_rhinestone/data/scan_repository.dart';
 import 'package:quisby_rhinestone/data/storage_service.dart';
+import 'package:quisby_rhinestone/features/export/share_adapter.dart';
 import 'package:quisby_rhinestone/features/scanner/scan_result.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqflite/sqflite.dart';
@@ -19,6 +21,11 @@ final artifactStoreProvider = Provider<ArtifactStore>((ref) => ArtifactStore(ref
 
 final scanRepositoryProvider = Provider<ScanRepository>(
   (ref) => ScanRepository(ref.watch(databaseProvider), ref.watch(artifactStoreProvider)),
+);
+
+final exportServiceProvider = Provider<ExportService>(
+  (ref) =>
+      ExportService(ref.watch(databaseProvider), ref.watch(artifactStoreProvider), ref.watch(appDirectoriesProvider)),
 );
 
 final storageServiceProvider = Provider<StorageService>(
@@ -58,6 +65,8 @@ class ScanArchive {
     return await _ref.read(scanRepositoryProvider).saveScan(result, snapshotIsFullFrame: fullFrame);
   }
 }
+
+final shareAdapterProvider = Provider<ShareAdapter>((ref) => const SystemShareAdapter());
 
 final scanArchiveProvider = Provider<ScanArchive>(ScanArchive.new);
 

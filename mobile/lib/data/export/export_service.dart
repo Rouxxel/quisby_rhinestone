@@ -1,0 +1,327 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:archive/archive.dart';
+import 'package:path/path.dart' as p;
+import 'package:quisby_rhinestone/core/storage/app_directories.dart';
+import 'package:quisby_rhinestone/data/artifact_store.dart';
+import 'package:quisby_rhinestone/data/export/csv_codec.dart';
+import 'package:sqflite/sqflite.dart';
+import 'package:uuid/uuid.dart';
+
+/// **redacted** (default) exports no raw scan content: `payload_full` and the
+/// classification/heuristics detail are omitted, previews are already redacted
+/// and length-capped at scan time. **complete** includes them and requires an
+/// explicit extra warning in the UI.
+enum ExportProfile { redacted, complete }
+
+class ExportOptions {
+  const new({
+    this.profile = ExportProfile.redacted,
+    this.since,
+    this.includeSnapshots = false,
+    this.includeArtifacts = false,
+  });
+
+  final ExportProfile profile;
+
+  /// Only scans at or after this instant are exported; `null` means all time.
+  final DateTime? since;
+
+  /// Include cropped QR snapshot / full-frame image files.
+  final bool includeSnapshots;
+
+  /// Include other artifact files (sandbox page screenshots).
+  final bool includeArtifacts;
+}
+
+class ExportResult {
+  const new({required this.file, required this.entryCount, required this.byteSize, required this.jobId});
+
+  final File file;
+  final int entryCount;
+  final int byteSize;
+  final String jobId;
+}
+
+/// Builds the user-initiated export ZIP and records each export in
+/// `export_jobs`. The temporary file is meant to be deleted after sharing.
+class ExportService {
+  new(this.db, this.artifacts, this.directories, {DateTime Function()? clock}) : _clock = clock ?? DateTime.now;
+
+  final Database db;
+  final ArtifactStore artifacts;
+  final AppDirectories directories;
+  final DateTime Function() _clock;
+
+  static const manifestVersion = 1;
+
+  Future<ExportResult> export(ExportOptions options) async {
+    final jobId = const Uuid().v4();
+    final createdAt = _clock().toUtc().millisecondsSinceEpoch;
+    await db.insert('export_jobs', {
+      'id': jobId,
+      'created_at': createdAt,
+      'status': 'running',
+      'profile': options.profile.name,
+    });
+    try {
+      final result = await _build(jobId, options);
+      await db.update(
+        'export_jobs',
+        {
+          'completed_at': _clock().toUtc().millisecondsSinceEpoch,
+          'status': 'completed',
+          'file_name': p.basename(result.file.path),
+          'byte_size': result.byteSize,
+          'entry_count': result.entryCount,
+        },
+        where: 'id = ?',
+        whereArgs: [jobId],
+      );
+      return result;
+    } on Object catch (error) {
+      await db.update(
+        'export_jobs',
+        {'completed_at': _clock().toUtc().millisecondsSinceEpoch, 'status': 'failed', 'error': error.toString()},
+        where: 'id = ?',
+        whereArgs: [jobId],
+      );
+      rethrow;
+    }
+  }
+
+  Future<ExportResult> _build(String jobId, ExportOptions options) async {
+    final sinceMs = options.since?.toUtc().millisecondsSinceEpoch;
+    final entries = await db.query(
+      'scan_entries',
+      where: sinceMs == null ? null : 'scanned_at >= ?',
+      whereArgs: sinceMs == null ? null : [sinceMs],
+      orderBy: 'scanned_at',
+    );
+    final ids = entries.map((row) => row['id']! as String).toList();
+
+    final reports = <Map<String, Object?>>[];
+    final indicators = <Map<String, Object?>>[];
+    final hops = <Map<String, Object?>>[];
+    final events = <Map<String, Object?>>[];
+    final artifactRows = <Map<String, Object?>>[];
+    for (final id in ids) {
+      final entryReports = await db.query('analysis_report_copies', where: 'scan_entry_id = ?', whereArgs: [id]);
+      reports.addAll(entryReports);
+      for (final report in entryReports) {
+        final reportId = report['id']! as String;
+        indicators.addAll(
+          await db.query(
+            'analysis_indicators',
+            where: 'report_copy_id = ?',
+            whereArgs: [reportId],
+            orderBy: 'position',
+          ),
+        );
+        hops.addAll(
+          await db.query('redirect_hops', where: 'report_copy_id = ?', whereArgs: [reportId], orderBy: 'sequence'),
+        );
+      }
+      events.addAll(
+        await db.query('scan_process_events', where: 'scan_entry_id = ?', whereArgs: [id], orderBy: 'occurred_at'),
+      );
+      artifactRows.addAll(await db.query('local_artifacts', where: 'scan_entry_id = ?', whereArgs: [id]));
+      for (final reportRow in entryReports) {
+        artifactRows.addAll(
+          await db.query('local_artifacts', where: 'report_copy_id = ?', whereArgs: [reportRow['id']! as String]),
+        );
+      }
+    }
+
+    final complete = options.profile == ExportProfile.complete;
+    final archive = Archive()
+      ..addFile(_textFile('scan_entries.csv', _scanEntriesCsv(entries, complete: complete)))
+      ..addFile(_textFile('analysis_reports.csv', _reportsCsv(reports)))
+      ..addFile(_textFile('analysis_indicators.csv', _indicatorsCsv(indicators)))
+      ..addFile(_textFile('redirect_hops.csv', _hopsCsv(hops)))
+      ..addFile(_textFile('scan_process_events.csv', _eventsCsv(events)))
+      ..addFile(_textFile('artifacts.csv', _artifactsCsv(artifactRows)));
+
+    var includedFiles = 0;
+    for (final row in artifactRows) {
+      final type = row['artifact_type']! as String;
+      final isSnapshot = type == ArtifactType.qrSnapshot.name || type == ArtifactType.fullFrame.name;
+      if ((isSnapshot && !options.includeSnapshots) || (!isSnapshot && !options.includeArtifacts)) {
+        continue;
+      }
+      final file = artifacts.fileFor(row['relative_path']! as String);
+      if (!file.existsSync()) {
+        continue;
+      }
+      final bytes = await file.readAsBytes();
+      archive.addFile(ArchiveFile('artifacts/${row['relative_path']}', bytes.length, bytes));
+      includedFiles++;
+    }
+
+    final manifest = jsonEncode({
+      'manifestVersion': manifestVersion,
+      'application': 'Quisby-Rhinestone',
+      'createdAtUtc': CsvCodec.iso8601(_clock().toUtc().millisecondsSinceEpoch),
+      'profile': options.profile.name,
+      'filters': {'sinceUtc': options.since?.toUtc().toIso8601String()},
+      'counts': {
+        'scanEntries': entries.length,
+        'analysisReports': reports.length,
+        'analysisIndicators': indicators.length,
+        'redirectHops': hops.length,
+        'scanProcessEvents': events.length,
+        'artifactRecords': artifactRows.length,
+        'artifactFiles': includedFiles,
+      },
+      'notes': [
+        if (!complete) 'Redacted profile: raw payloads and classification details are omitted.',
+        'Timestamps are ISO 8601 UTC. Values starting with =, +, -, @, tab or carriage return are apostrophe-escaped.',
+        'Report copies are historical snapshots captured at analysis time, not live results.',
+      ],
+    });
+    archive.addFile(_textFile('manifest.json', manifest));
+
+    final zipBytes = ZipEncoder().encode(archive);
+    final fileName = 'quisby-export-${DateTime.now().toUtc().toIso8601String().replaceAll(':', '-')}.zip';
+    final file = File(p.join(directories.temporary.path, fileName));
+    await file.writeAsBytes(zipBytes, flush: true);
+    return ExportResult(file: file, entryCount: entries.length, byteSize: zipBytes.length, jobId: jobId);
+  }
+
+  ArchiveFile _textFile(String name, String content) {
+    final bytes = utf8.encode(content);
+    return ArchiveFile(name, bytes.length, bytes);
+  }
+
+  String _scanEntriesCsv(List<Map<String, Object?>> rows, {required bool complete}) => CsvCodec.encode([
+    [
+      'id',
+      'scanned_at',
+      'source',
+      'payload_type',
+      'payload_preview',
+      if (complete) 'payload_full',
+      'payload_sensitive',
+      'payload_size',
+      'payload_hash',
+      if (complete) 'classification_json',
+      if (complete) 'local_heuristics_json',
+      'local_severity',
+      'verdict',
+      'remote_analysis_id',
+      'analysis_status',
+      'is_pinned',
+    ],
+    for (final row in rows)
+      [
+        row['id'],
+        CsvCodec.iso8601(row['scanned_at']! as int),
+        row['source'],
+        row['payload_type'],
+        row['payload_preview'],
+        if (complete) row['payload_full'],
+        row['payload_sensitive'],
+        row['payload_size'],
+        row['payload_hash'],
+        if (complete) row['classification_json'],
+        if (complete) row['local_heuristics_json'],
+        row['local_severity'],
+        row['verdict'],
+        row['remote_analysis_id'],
+        row['analysis_status'],
+        row['is_pinned'],
+      ],
+  ]);
+
+  String _reportsCsv(List<Map<String, Object?>> rows) => CsvCodec.encode([
+    [
+      'id',
+      'scan_entry_id',
+      'remote_analysis_id',
+      'input_url',
+      'final_url',
+      'risk_score',
+      'risk_level',
+      'confidence',
+      'summary',
+      'report_json',
+      'report_version',
+      'captured_at',
+      'backend_expires_at',
+    ],
+    for (final row in rows)
+      [
+        row['id'],
+        row['scan_entry_id'],
+        row['remote_analysis_id'],
+        row['input_url'],
+        row['final_url'],
+        row['risk_score'],
+        row['risk_level'],
+        row['confidence'],
+        row['summary'],
+        row['report_json'],
+        row['report_version'],
+        CsvCodec.iso8601(row['captured_at']! as int),
+        if (row['backend_expires_at'] != null) CsvCodec.iso8601(row['backend_expires_at']! as int),
+      ],
+  ]);
+
+  String _indicatorsCsv(List<Map<String, Object?>> rows) => CsvCodec.encode([
+    ['report_copy_id', 'position', 'code', 'category', 'severity', 'confidence', 'message'],
+    for (final row in rows)
+      [
+        row['report_copy_id'],
+        row['position'],
+        row['code'],
+        row['category'],
+        row['severity'],
+        row['confidence'],
+        row['message'],
+      ],
+  ]);
+
+  String _hopsCsv(List<Map<String, Object?>> rows) => CsvCodec.encode([
+    ['report_copy_id', 'sequence', 'url', 'status_code'],
+    for (final row in rows) [row['report_copy_id'], row['sequence'], row['url'], row['status_code']],
+  ]);
+
+  String _eventsCsv(List<Map<String, Object?>> rows) => CsvCodec.encode([
+    ['scan_entry_id', 'stage', 'occurred_at', 'detail_json'],
+    for (final row in rows)
+      [row['scan_entry_id'], row['stage'], CsvCodec.iso8601(row['occurred_at']! as int), row['detail_json']],
+  ]);
+
+  String _artifactsCsv(List<Map<String, Object?>> rows) => CsvCodec.encode([
+    [
+      'id',
+      'scan_entry_id',
+      'report_copy_id',
+      'artifact_type',
+      'storage_class',
+      'relative_path',
+      'mime_type',
+      'byte_size',
+      'width',
+      'height',
+      'sha256',
+      'created_at',
+    ],
+    for (final row in rows)
+      [
+        row['id'],
+        row['scan_entry_id'],
+        row['report_copy_id'],
+        row['artifact_type'],
+        row['storage_class'],
+        row['relative_path'],
+        row['mime_type'],
+        row['byte_size'],
+        row['width'],
+        row['height'],
+        row['sha256'],
+        CsvCodec.iso8601(row['created_at']! as int),
+      ],
+  ]);
+}

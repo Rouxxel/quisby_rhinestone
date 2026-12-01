@@ -1,6 +1,7 @@
 import 'package:go_router/go_router.dart';
 import 'package:quisby_rhinestone/features/analysis/analysis_controller.dart';
 import 'package:quisby_rhinestone/features/analysis/analysis_report_screen.dart';
+import 'package:quisby_rhinestone/features/export/export_screen.dart';
 import 'package:quisby_rhinestone/features/history/history_detail_screen.dart';
 import 'package:quisby_rhinestone/features/history/history_screen.dart';
 import 'package:quisby_rhinestone/features/payload_result/payload_result_screen.dart';
@@ -15,6 +16,7 @@ abstract final class AppRoutes {
   static const history = '/history';
   static const settings = '/settings';
   static const dataStorage = '/settings/data-storage';
+  static const export = '/settings/export';
   static const analysis = '/analysis';
 }
 
@@ -43,7 +45,10 @@ GoRouter buildRouter({String initialLocation = AppRoutes.scanner}) => GoRouter(
     GoRoute(
       path: AppRoutes.settings,
       builder: (context, state) => const SettingsScreen(),
-      routes: [GoRoute(path: 'data-storage', builder: (context, state) => const DataStorageScreen())],
+      routes: [
+        GoRoute(path: 'data-storage', builder: (context, state) => const DataStorageScreen()),
+        GoRoute(path: 'export', builder: (context, state) => const ExportScreen()),
+      ],
     ),
   ],
 );

@@ -2,7 +2,7 @@
 
 Flutter app for Android and iOS that reads QR codes without trusting them. Every code is decoded and classified on the device, nothing is opened automatically, and web links can optionally be analyzed in the backend's remote sandbox.
 
-> **Status:** scanner, local classification, offline link checks, confirmation-gated results, the local archive with history and Data & Storage, and remote sandbox analysis are in place. Export is under development.
+> **Status:** scanner, local classification, offline link checks, confirmation-gated results, the local archive with history and Data & Storage, remote sandbox analysis, and CSV export with sharing are in place.
 
 ## Requirements
 
@@ -81,6 +81,14 @@ Everything below stays on the device (backup-excluded application directory); no
 - `data/storage_service.dart`: usage (database files, artifacts verified on disk, temporary files), retention (7/30/90 days or manual; default 30), artifact cap (default 50 MB; page screenshots evicted before snapshots, history rows never), orphan cleanup, every deletion path, and `VACUUM`/incremental vacuum so freed space is really returned. Maintenance runs in the background at startup.
 - `data/local_settings.dart`: `shared_preferences` for saving on/off (session-only mode), retention, image cap, and the full-frame snapshot opt-in.
 - Screens: History (search, type/verdict/date filters), entry detail (snapshot, content, historical report copy clearly labelled as not live, process timeline, delete), Data & Storage (usage, settings, confirmed deletion actions, separate settings reset).
+
+## Export
+
+- `data/export/export_service.dart`: builds the export ZIP (`manifest.json` plus `scan_entries.csv`, `analysis_reports.csv`, `analysis_indicators.csv`, `redirect_hops.csv`, `scan_process_events.csv`, `artifacts.csv`, and optionally the artifact image files) in the temporary directory. Every export is recorded in `export_jobs`.
+- `data/export/csv_codec.dart`: RFC 4180 encoding (CRLF records, quoted fields, doubled quotes), UTF-8, ISO 8601 UTC timestamps, and spreadsheet formula-injection protection (values starting with `=`, `+`, `-`, `@`, tab, or carriage return are apostrophe-escaped).
+- Profiles: **redacted** (default) omits raw payloads and classification detail; **complete** includes them only after an explicit extra warning. Wi-Fi passwords are never exported because they are never stored.
+- `features/export/export_screen.dart`: profile, date range (all/7/30/90 days), QR snapshot and page screenshot options, then the system share sheet (Files, email, Google Drive, and other installed providers). The temporary ZIP is deleted once the share sheet closes. Once shared, the file is governed by the chosen provider and the user's account security.
+- Direct Google Drive upload (`google_sign_in` with the minimal `drive.file` scope) and Google Cloud Storage are deliberately deferred; the share sheet already reaches those providers.
 
 ## Remote analysis
 

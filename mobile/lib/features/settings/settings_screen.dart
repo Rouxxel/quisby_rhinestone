@@ -25,6 +25,15 @@ class SettingsScreen extends StatelessWidget {
               onTap: () => context.push(AppRoutes.dataStorage),
             ),
           ),
+          Card(
+            child: ListTile(
+              leading: const Icon(Icons.ios_share),
+              title: const Text('Export'),
+              subtitle: const Text('Share your scan history as CSV files'),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => context.push(AppRoutes.export),
+            ),
+          ),
         ],
       ),
     ),
