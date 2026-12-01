@@ -84,40 +84,63 @@ class _HistoryScreenState extends ConsumerState<HistoryScreen> {
               padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
               child: TextField(
                 controller: _search,
-                decoration: const InputDecoration(
-                  prefixIcon: Icon(Icons.search),
+                decoration: InputDecoration(
+                  prefixIcon: const Icon(Icons.search),
                   labelText: 'Search scans',
-                  border: OutlineInputBorder(),
+                  border: const OutlineInputBorder(),
+                  filled: true,
+                  fillColor: Theme.of(context).colorScheme.surface,
                 ),
                 onChanged: (_) => setState(() {}),
               ),
             ),
-            SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
+            Padding(
               padding: const EdgeInsets.symmetric(horizontal: 16),
-              child: Row(
-                children: [
-                  _Dropdown<PayloadType?>(
-                    label: 'Type',
-                    value: _type,
-                    items: {null: 'All types', for (final type in PayloadType.values) type: payloadTypeLabel(type)},
-                    onChanged: (value) => setState(() => _type = value),
-                  ),
-                  const SizedBox(width: 8),
-                  _Dropdown<RiskLevel?>(
-                    label: 'Verdict',
-                    value: _verdict,
-                    items: {null: 'Any verdict', for (final level in RiskLevel.values) level: verdictLabel(level)},
-                    onChanged: (value) => setState(() => _verdict = value),
-                  ),
-                  const SizedBox(width: 8),
-                  _Dropdown<DateRange>(
-                    label: 'Date',
-                    value: _range,
-                    items: {for (final range in DateRange.values) range: range.label},
-                    onChanged: (value) => setState(() => _range = value ?? DateRange.any),
-                  ),
-                ],
+              child: OrnateFrame(
+                child: Column(
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          child: _Dropdown<PayloadType?>(
+                            label: 'Type',
+                            value: _type,
+                            items: {
+                              null: 'All types',
+                              for (final type in PayloadType.values) type: payloadTypeLabel(type),
+                            },
+                            onChanged: (value) => setState(() => _type = value),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: _Dropdown<RiskLevel?>(
+                            label: 'Verdict',
+                            value: _verdict,
+                            items: {
+                              null: 'Any verdict',
+                              for (final level in RiskLevel.values) level: verdictLabel(level),
+                            },
+                            onChanged: (value) => setState(() => _verdict = value),
+                          ),
+                        ),
+                      ],
+                    ),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: _Dropdown<DateRange>(
+                            label: 'Date',
+                            value: _range,
+                            items: {for (final range in DateRange.values) range: range.label},
+                            onChanged: (value) => setState(() => _range = value ?? DateRange.any),
+                          ),
+                        ),
+                        const Expanded(child: SizedBox()),
+                      ],
+                    ),
+                  ],
+                ),
               ),
             ),
             if (settings != null && !settings.persistenceEnabled)
@@ -164,7 +187,14 @@ class _Dropdown<T> extends StatelessWidget {
   Widget build(BuildContext context) => DropdownButton<T>(
     value: value,
     hint: Text(label),
-    items: [for (final entry in items.entries) DropdownMenuItem(value: entry.key, child: Text(entry.value))],
+    isExpanded: true,
+    items: [
+      for (final entry in items.entries)
+        DropdownMenuItem(
+          value: entry.key,
+          child: Text(entry.value, overflow: TextOverflow.ellipsis),
+        ),
+    ],
     onChanged: onChanged,
   );
 }
@@ -180,7 +210,17 @@ class _HistoryTile extends StatelessWidget {
     final verdict = entry.verdict;
     return Card(
       child: ListTile(
-        title: Text(entry.preview, maxLines: 2, overflow: TextOverflow.ellipsis),
+        leading: Icon(Icons.qr_code_2, size: 32, color: theme.riskPalette.forLevel(verdict ?? RiskLevel.unknown)),
+        title: Text(
+          entry.preview,
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+          style: theme.textTheme.titleSmall?.copyWith(
+            color: theme.colorScheme.primary,
+            fontWeight: FontWeight.w700,
+            letterSpacing: 0.2,
+          ),
+        ),
         subtitle: Text(
           '${payloadTypeLabel(entry.payloadType)} · ${DateFormat.yMMMd().add_Hm().format(entry.scannedAt.toLocal())}',
         ),

@@ -98,48 +98,56 @@ class _DataStorageScreenState extends ConsumerState<DataStorageScreen> {
             ),
             const SizedBox(height: 8),
             const FiligreeDivider(),
-            Text('Saving', style: theme.textTheme.titleMedium),
-            SwitchListTile(
-              key: const Key('persistence-switch'),
-              title: const Text('Save scans on this device'),
-              subtitle: const Text('Turn off for session-only mode: nothing new is saved.'),
-              value: settings.persistenceEnabled,
-              onChanged: (value) => notifier.save(settings.copyWith(persistenceEnabled: value)),
-            ),
-            SwitchListTile(
-              title: const Text('Keep the whole camera image'),
-              subtitle: const Text('Off: only the QR code itself is kept, never people or surroundings.'),
-              value: settings.fullFrameSnapshots,
-              onChanged: (value) => notifier.save(settings.copyWith(fullFrameSnapshots: value)),
-            ),
-            ListTile(
-              title: const Text('Keep scans for'),
-              trailing: DropdownButton<RetentionPeriod>(
-                key: const Key('retention-dropdown'),
-                value: settings.retention,
-                items: [
-                  for (final period in RetentionPeriod.values)
-                    DropdownMenuItem(value: period, child: Text(period.label)),
+            OrnateFrame(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('Saving', style: theme.textTheme.titleMedium),
+                  SwitchListTile(
+                    key: const Key('persistence-switch'),
+                    title: const Text('Save scans on this device'),
+                    subtitle: const Text('Turn off for session-only mode: nothing new is saved.'),
+                    value: settings.persistenceEnabled,
+                    onChanged: (value) => notifier.save(settings.copyWith(persistenceEnabled: value)),
+                  ),
+                  SwitchListTile(
+                    title: const Text('Keep the whole camera image'),
+                    subtitle: const Text('Off: only the QR code itself is kept, never people or surroundings.'),
+                    value: settings.fullFrameSnapshots,
+                    onChanged: (value) => notifier.save(settings.copyWith(fullFrameSnapshots: value)),
+                  ),
+                  ListTile(
+                    title: const Text('Keep scans for'),
+                    trailing: DropdownButton<RetentionPeriod>(
+                      key: const Key('retention-dropdown'),
+                      value: settings.retention,
+                      items: [
+                        for (final period in RetentionPeriod.values)
+                          DropdownMenuItem(value: period, child: Text(period.label)),
+                      ],
+                      onChanged: (value) => notifier.save(settings.copyWith(retention: value)),
+                    ),
+                  ),
+                  ListTile(
+                    title: const Text('Image storage limit'),
+                    trailing: DropdownButton<int>(
+                      value: settings.artifactCapMb,
+                      items: [
+                        for (final mb in LocalSettings.artifactCapChoices)
+                          DropdownMenuItem(value: mb, child: Text('$mb MB')),
+                      ],
+                      onChanged: (value) => notifier.save(settings.copyWith(artifactCapMb: value)),
+                    ),
+                  ),
                 ],
-                onChanged: (value) => notifier.save(settings.copyWith(retention: value)),
-              ),
-            ),
-            ListTile(
-              title: const Text('Image storage limit'),
-              trailing: DropdownButton<int>(
-                value: settings.artifactCapMb,
-                items: [
-                  for (final mb in LocalSettings.artifactCapChoices) DropdownMenuItem(value: mb, child: Text('$mb MB')),
-                ],
-                onChanged: (value) => notifier.save(settings.copyWith(artifactCapMb: value)),
               ),
             ),
             const FiligreeDivider(),
             Text('Delete', style: theme.textTheme.titleMedium),
             const SizedBox(height: 8),
-            Wrap(
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               spacing: 12,
-              runSpacing: 12,
               children: [
                 EngravedButton(
                   label: 'Clear images',

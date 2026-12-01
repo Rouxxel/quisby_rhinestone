@@ -65,10 +65,13 @@ class HistoryDetailScreen extends ConsumerWidget {
                 const SizedBox(height: 12),
                 if (entry.snapshotPath != null && artifacts.fileFor(entry.snapshotPath!).existsSync())
                   Center(
-                    child: Image.file(
-                      artifacts.fileFor(entry.snapshotPath!),
-                      height: 140,
-                      semanticLabel: 'Saved QR code',
+                    child: FractionallySizedBox(
+                      widthFactor: 0.9,
+                      child: Image.file(
+                        artifacts.fileFor(entry.snapshotPath!),
+                        fit: BoxFit.contain,
+                        semanticLabel: 'Saved QR code',
+                      ),
                     ),
                   ),
                 const SizedBox(height: 12),
@@ -116,14 +119,21 @@ class HistoryDetailScreen extends ConsumerWidget {
                 ],
                 const SizedBox(height: 12),
                 const FiligreeDivider(),
-                Text('Timeline', style: theme.textTheme.titleMedium),
-                for (final event in detail.events)
-                  ListTile(
-                    dense: true,
-                    leading: const Icon(Icons.radio_button_checked, size: 16),
-                    title: Text(stageLabel(event.stage)),
-                    subtitle: Text(format.format(event.occurredAt.toLocal())),
+                OrnateFrame(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('Timeline', style: theme.textTheme.titleMedium),
+                      for (final event in detail.events)
+                        ListTile(
+                          dense: true,
+                          leading: const Icon(Icons.radio_button_checked, size: 16),
+                          title: Text(stageLabel(event.stage)),
+                          subtitle: Text(format.format(event.occurredAt.toLocal())),
+                        ),
+                    ],
                   ),
+                ),
               ],
             );
           },
@@ -133,6 +143,10 @@ class HistoryDetailScreen extends ConsumerWidget {
   }
 
   Future<void> _delete(BuildContext context, WidgetRef ref) async {
+    // Capture providers before the async gap: after awaiting the dialog the
+    // widget may already be unmounted, and using ref then throws.
+    final repository = ref.read(scanRepositoryProvider);
+    final revision = ref.read(historyRevisionProvider.notifier);
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
@@ -147,8 +161,8 @@ class HistoryDetailScreen extends ConsumerWidget {
     if (confirmed != true) {
       return;
     }
-    await ref.read(scanRepositoryProvider).delete(entryId);
-    ref.read(historyRevisionProvider.notifier).bump();
+    await repository.delete(entryId);
+    revision.bump();
     if (context.mounted) {
       context.pop();
     }

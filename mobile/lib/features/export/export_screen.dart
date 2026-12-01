@@ -99,15 +99,22 @@ class _ExportScreenState extends ConsumerState<ExportScreen> {
           children: [
             const CartoucheHeader(title: 'Export scans'),
             const SizedBox(height: 16),
-            Text(
-              'Create a ZIP of CSV tables with your scan history and report copies, then choose where it goes '
-              'through the share sheet (Files, email, Google Drive, and other installed apps).',
-              style: theme.textTheme.bodyMedium,
-            ),
-            const SizedBox(height: 8),
-            Text(
-              'Once shared, the file is governed by the app or service you choose and the security of your account there.',
-              style: theme.textTheme.bodySmall,
+            OrnateFrame(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Create a ZIP of CSV tables with your scan history and report copies, then choose where it goes '
+                    'through the share sheet (Files, email, Google Drive, and other installed apps).',
+                    style: theme.textTheme.bodyMedium,
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    'Once shared, the file is governed by the app or service you choose and the security of your account there.',
+                    style: theme.textTheme.bodySmall,
+                  ),
+                ],
+              ),
             ),
             const SizedBox(height: 16),
             OrnateFrame(
@@ -138,11 +145,12 @@ class _ExportScreenState extends ConsumerState<ExportScreen> {
                   Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
                     child: SegmentedButton<_Range>(
+                      showSelectedIcon: false,
                       segments: const [
-                        ButtonSegment(value: _Range.all, label: Text('All')),
-                        ButtonSegment(value: _Range.week, label: Text('7 days')),
-                        ButtonSegment(value: _Range.month, label: Text('30 days')),
-                        ButtonSegment(value: _Range.quarter, label: Text('90 days')),
+                        ButtonSegment(value: _Range.all, label: _FitText('All')),
+                        ButtonSegment(value: _Range.week, label: _FitText('7 days')),
+                        ButtonSegment(value: _Range.month, label: _FitText('30 days')),
+                        ButtonSegment(value: _Range.quarter, label: _FitText('90 days')),
                       ],
                       selected: {_range},
                       onSelectionChanged: (selection) => setState(() => _range = selection.first),
@@ -181,4 +189,15 @@ class _ExportScreenState extends ConsumerState<ExportScreen> {
       ),
     );
   }
+}
+
+/// Label that shrinks to fit its segment instead of wrapping onto multiple lines.
+class _FitText extends StatelessWidget {
+  const new(this.text);
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) =>
+      FittedBox(fit: BoxFit.scaleDown, child: Text(text, maxLines: 1, softWrap: false));
 }

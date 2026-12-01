@@ -118,14 +118,14 @@ class _ScannerScreenState extends ConsumerState<ScannerScreen> {
           onPressed: () => context.push(AppRoutes.history),
         ),
         IconButton(
-          tooltip: 'Settings',
-          icon: const Icon(Icons.settings_outlined),
-          onPressed: () => context.push(AppRoutes.settings),
-        ),
-        IconButton(
           tooltip: 'Scan from an image',
           icon: const Icon(Icons.photo_library_outlined),
           onPressed: _scanFromGallery,
+        ),
+        IconButton(
+          tooltip: 'Settings',
+          icon: const Icon(Icons.settings_outlined),
+          onPressed: () => context.push(AppRoutes.settings),
         ),
       ],
     ),
