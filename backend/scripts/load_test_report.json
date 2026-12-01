@@ -1,0 +1,36 @@
+{
+  "started_at": "2026-12-01T11:37:24.218979+00:00",
+  "config": {
+    "base_url": "http://localhost:8000",
+    "sustained_minutes": 3.0,
+    "rate_per_minute": 9.0
+  },
+  "baseline_seconds": 6.046999999962281,
+  "burst": {
+    "accepted": 9,
+    "rejected_429": 6,
+    "other_codes": []
+  },
+  "sustained": {
+    "submitted": 19,
+    "submit_failures": 8
+  },
+  "outcomes": {
+    "completed": 19,
+    "failed_or_timeout": 0,
+    "lost": 0
+  },
+  "latency_seconds": {
+    "min": 4.030999999959022,
+    "median": 6.045999999972992,
+    "p90": 6.062000000034459,
+    "max": 6.063000000023749,
+    "mean": 5.515578947363936
+  },
+  "queue_wait_seconds": {
+    "median": 0.0,
+    "max": 0.01600000006146729,
+    "grew_during_test": true
+  },
+  "finished_at": "2026-12-01T11:40:36.047143+00:00"
+}
