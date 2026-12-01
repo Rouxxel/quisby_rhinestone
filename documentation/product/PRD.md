@@ -597,3 +597,39 @@ iOS and Android camera behavior, permissions, external-open flows, and backgroun
 5. Should the app include a local-only privacy mode as a prominent feature?
 6. Should reports include a confidence score separate from the risk score?
 7. What branding/name should replace the current working title before release?
+
+---
+
+## Post-implementation addendum: data export (implemented in Phase 10)
+
+The MVP shipped with a user-controlled data export, aligned with the portability principle:
+
+- **Export screen** at Settings → Export: produces a ZIP containing `manifest.json` plus
+  CSV tables of scan entries, report copies, indicators, redirect hops, process events, and
+  artifact references; QR snapshots and screenshots optionally included.
+- **Two profiles:** *redacted* (default - types, verdicts, timestamps, hashes only) and
+  *complete* (full payloads and classification detail, gated behind an explicit extra
+  warning). Wi-Fi passwords are never in either profile because they are never stored.
+- **CSV safety:** RFC 4180 encoding, UTF-8, ISO 8601 UTC timestamps, formula-injection
+  escaping on spreadsheet-dangerous leading characters.
+- **Sharing:** the ZIP is handed to the operating system share sheet; the app does not
+  upload anything itself. UI copy explains that once shared, the file is governed by the
+  receiving provider and the user's account security. Every export is recorded in the local
+  `export_jobs` table.
+- **Deferred:** direct Google Drive upload (the share sheet already reaches Drive).
+
+### Core user journey
+
+```mermaid
+flowchart TD
+    A[Point camera at QR code] --> B[Payload classified on-device]
+    B --> C{Risky or URL?}
+    C -->|safe non-URL| D[Result screen - user chooses action manually]
+    C -->|URL| E[Preview with redacted sensitive parts]
+    E --> F{User chooses}
+    F -->|open anyway| G[Confirmation - system browser]
+    F -->|analyze| H[Backend analysis with progress timeline]
+    H --> I[Report screen - verdict indicators screenshot]
+    I --> J[Saved to local history]
+    F -->|dismiss| K[Nothing leaves the device]
+```

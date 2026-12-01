@@ -21,6 +21,7 @@ enum ProcessStage {
   exportCreated,
 }
 
+/// One row of the history list: scan metadata, redacted preview, verdict, and snapshot path.
 class HistoryEntry {
   const new({
     required this.id,
@@ -54,6 +55,7 @@ class HistoryEntry {
   final String? snapshotPath;
 }
 
+/// One pipeline event of a scan, with its stage, timestamp, and optional detail.
 class ProcessEvent {
   const new(this.stage, this.occurredAt, this.detail);
 
@@ -62,6 +64,7 @@ class ProcessEvent {
   final Map<String, Object?>? detail;
 }
 
+/// Historical copy of a sandbox report captured at analysis time; never a live result.
 class ReportCopy {
   const new({required this.capturedAt, required this.report, this.screenshotPath});
 
@@ -71,6 +74,7 @@ class ReportCopy {
   final String? screenshotPath;
 }
 
+/// Everything shown for one saved scan: entry, payload, classification, events, and optional report copy.
 class HistoryDetail {
   const new({
     required this.entry,
@@ -89,6 +93,7 @@ class HistoryDetail {
   final ReportCopy? reportCopy;
 }
 
+/// Filters for the history list: payload types, verdicts, earliest date, and search text.
 class HistoryFilter {
   const new({this.types = const {}, this.verdicts = const {}, this.since, this.search});
 
@@ -98,6 +103,7 @@ class HistoryFilter {
   final String? search;
 }
 
+/// Reads and writes scan entries, report copies, artifacts, and process events in SQLite.
 class ScanRepository {
   new(this.db, this.artifacts, {DateTime Function()? clock}) : _clock = clock ?? DateTime.now;
 

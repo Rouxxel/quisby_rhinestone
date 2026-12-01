@@ -33,6 +33,7 @@ final storageServiceProvider = Provider<StorageService>(
       StorageService(ref.watch(databaseProvider), ref.watch(artifactStoreProvider), ref.watch(appDirectoriesProvider)),
 );
 
+/// Riverpod notifier exposing current settings and persisting changes.
 class LocalSettingsNotifier extends AsyncNotifier<LocalSettings> {
   @override
   Future<LocalSettings> build() => ref.watch(settingsStoreProvider).load();

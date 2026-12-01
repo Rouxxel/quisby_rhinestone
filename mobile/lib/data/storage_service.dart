@@ -7,6 +7,7 @@ import 'package:quisby_rhinestone/data/database/app_database.dart';
 import 'package:quisby_rhinestone/data/local_settings.dart';
 import 'package:sqflite/sqflite.dart';
 
+/// Measured on-device usage in bytes: database, artifacts, temporary files, and entry count.
 class StorageUsage {
   const new({required this.database, required this.artifacts, required this.temporary, required this.entries});
 
@@ -23,6 +24,7 @@ class StorageUsage {
   int get total => database + artifacts + temporary;
 }
 
+/// Counters describing what one maintenance run removed.
 class CleanupReport {
   const new({this.expiredEntries = 0, this.evictedArtifacts = 0, this.orphanedFiles = 0, this.missingFiles = 0});
 

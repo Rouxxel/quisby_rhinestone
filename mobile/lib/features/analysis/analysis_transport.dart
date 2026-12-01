@@ -37,6 +37,7 @@ class PollingSchedule {
   Duration delayAfter(Duration elapsed, int attempt) => attempt == 0 ? initial : (elapsed < slowAfter ? fast : slow);
 }
 
+/// `AnalysisTransport` over REST polling with backoff; the only transport today.
 class RestPollingTransport implements AnalysisTransport {
   new(
     this._client, {

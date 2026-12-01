@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:quisby_rhinestone/app/router.dart';
 import 'package:quisby_rhinestone/design/theme.dart';
 
+/// Root application widget: builds the theme, router, and startup wiring.
 class QuisbyRhinestoneApp extends StatefulWidget {
   const new({super.key, this.initialLocation = AppRoutes.scanner});
 

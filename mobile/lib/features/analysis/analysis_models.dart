@@ -2,6 +2,7 @@ import 'dart:typed_data';
 
 import 'package:quisby_rhinestone/core/risk_level.dart';
 
+/// Backend analysis lifecycle states, mirrored from the API contract.
 enum AnalysisStatus {
   queued,
   running,
@@ -54,6 +55,7 @@ class AnalysisSnapshot {
       : const [];
 }
 
+/// Accepted submission response: the analysis id to watch.
 class AnalysisSubmission {
   const new({required this.analysisId, required this.status, this.expiresAt});
 
@@ -62,6 +64,7 @@ class AnalysisSubmission {
   final DateTime? expiresAt;
 }
 
+/// A validated screenshot download: bytes and content type.
 class AnalysisScreenshot {
   const new(this.bytes, this.mimeType);
 
@@ -69,6 +72,7 @@ class AnalysisScreenshot {
   final String mimeType;
 }
 
+/// Typed failure categories the UI can present distinctly.
 enum AnalysisErrorKind {
   /// No connection, DNS failure, or connection reset.
   offline,
@@ -95,6 +99,7 @@ enum AnalysisErrorKind {
   pollingTimeout,
 }
 
+/// Typed failure of the analysis API, carrying the kind, status code, and retry delay when present.
 class AnalysisApiException implements Exception {
   const new(this.kind, {this.code, this.statusCode, this.retryAfter});
 

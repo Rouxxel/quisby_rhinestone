@@ -46,6 +46,7 @@ Future<bool> ensureRemoteDisclosure(BuildContext context, WidgetRef ref) async {
   return true;
 }
 
+/// Consent, progress, and result screen for one remote analysis.
 class AnalysisReportScreen extends ConsumerStatefulWidget {
   const new({required this.request, super.key});
 

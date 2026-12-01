@@ -13,6 +13,7 @@ abstract final class FontFamilies {
   static const decorative = 'CinzelDecorative';
 }
 
+/// Text themes built from the bundled Playfair Display, EB Garamond, and Cinzel Decorative fonts.
 abstract final class VictorianTypography {
   /// Smallest size at which the decorative face may be used.
   static const decorativeMinimumSize = 20.0;

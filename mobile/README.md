@@ -61,6 +61,49 @@ lib/
 test/                           # Mirrors lib/
 ```
 
+## Module structure
+
+```mermaid
+flowchart TD
+    MAIN[main.dart] --> APP[app - widget router theme]
+    APP --> SCAN[features/scanner]
+    APP --> PAY[features/payload_result]
+    APP --> ANA[features/analysis]
+    APP --> HIS[features/history]
+    APP --> STO[features/storage_management]
+    APP --> EXP[features/export]
+    APP --> SET[features/settings]
+    SCAN --> PAY
+    PAY --> ANA
+    HIS --> PAY
+    CORE[core - config platform storage] --> APP
+    DATA[data - database repository artifacts export] --> SCAN
+    DATA --> ANA
+    DATA --> HIS
+    DATA --> STO
+    DATA --> EXP
+    DESIGN[design - tokens theme ornaments] --> APP
+```
+
+*Feature modules depend downward on core, data, and design; features never depend on each other except along the scan flow.*
+
+## Screen navigation
+
+```mermaid
+flowchart LR
+    S[Scanner] -->|scan succeeds| R[Payload result]
+    R -->|link + confirmed| P[Analysis progress]
+    P --> REP[Report]
+    S --> H[History]
+    H --> D[Entry detail]
+    D --> R2[Historical report copy]
+    S --> SET[Settings]
+    SET --> DS[Data and Storage]
+    SET --> EX[Export]
+```
+
+*Everything starts at the scanner; remote analysis is only reachable through an explicit confirmed action.*
+
 ## Scanning and classification
 
 - `features/scanner/`: camera scanning inside the gilded viewfinder (QR codes only, scan window, torch), scanning from gallery images, duplicate suppression while a code stays in view, haptic and visual confirmation, and a cropped snapshot of only the code (`QrSnapshot`); the full camera frame is never kept.
@@ -139,4 +182,5 @@ Linting uses `very_good_analysis` with strict casts, inference, and raw types. D
 - [API specification](../documentation/architecture/API_SPEC.md)
 - [Privacy design](../documentation/privacy/PRIVACY.md)
 - [Design system](docs/DESIGN_SYSTEM.md)
+- [Local data](docs/LOCAL_DATA.md)
 - [Asset register](assets/ASSETS.md)

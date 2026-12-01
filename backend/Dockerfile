@@ -13,7 +13,7 @@ RUN python -m venv /opt/venv
 ENV PATH="/opt/venv/bin:$PATH"
 
 COPY requirements.txt /tmp/requirements.txt
-RUN pip install -r /tmp/requirements.txt
+RUN pip install --upgrade "pip==26.3" "setuptools==84.2.1" && pip install -r /tmp/requirements.txt
 
 # Runtime stage
 FROM python:3.12-slim

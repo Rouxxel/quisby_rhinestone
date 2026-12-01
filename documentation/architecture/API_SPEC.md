@@ -536,3 +536,74 @@ Backend changes should:
 - add optional fields rather than repurposing old ones
 - document new indicator codes
 - use a new API version for incompatible changes
+
+## Analysis status lifecycle
+
+```mermaid
+stateDiagram-v2
+    [*] --> queued: POST accepted
+    queued --> running: worker claims job
+    running --> completed: report stored
+    running --> failed: error timeout or worker lost
+    queued --> rejected: policy rejection
+    running --> rejected: navigation blocked
+    completed --> expired: TTL elapses
+    failed --> expired: TTL elapses
+    rejected --> expired: TTL elapses
+    expired --> [*]
+```
+
+*Unknown and expired analysis IDs both return 404, so clients cannot probe whether an analysis ever existed.*
+
+## Submit, poll, and screenshot sequence
+
+```mermaid
+sequenceDiagram
+    participant M as Mobile app
+    participant A as API
+    M->>A: POST /api/v1/analyses
+    A-->>M: 202 analysisId
+    loop backoff 1s then 1.5s then 3s stopping at 60s
+        M->>A: GET /api/v1/analyses/id
+        A-->>M: queued or running
+    end
+    M->>A: GET /api/v1/analyses/id
+    A-->>M: completed report
+    M->>A: GET /api/v1/analyses/id/screenshot
+    A-->>M: image bytes - rendered strictly as an image
+```
+## Future WebSocket transport (not implemented)
+
+> **Status: future design, not part of the current contract.** REST polling is the only
+> transport today. See [ADR-0002](decisions/ADR-0002-rest-polling-instead-of-websockets.md)
+> for the migration triggers.
+
+The intended shape, when polling load, latency/battery targets, or live-progress requirements
+justify it:
+
+```mermaid
+sequenceDiagram
+    participant M as Mobile app
+    participant A as API
+    M->>A: POST /api/v1/analyses - unchanged
+    A-->>M: 202 analysisId
+    M->>A: WS /api/v1/ws/analyses/id
+    A-->>M: status queued
+    A-->>M: status running
+    A-->>M: status completed + report - same JSON as REST
+    M->>A: GET screenshot over REST - unchanged
+```
+
+Design constraints when implemented:
+
+- **Same canonical state.** The WebSocket pushes the identical status/report JSON as the REST
+  `GET`; REST remains authoritative and the fallback during migration.
+- **Authentication/rate limiting:** same per-client limits as REST; connection count and
+  messages per connection are bounded; subscriptions are limited to analysis IDs the client
+  just created (no enumeration — unknown or expired IDs close the socket indistinguishably).
+- **Reconnection:** clients reconnect with backoff and resynchronize with one REST `GET`;
+  missing pushes never corrupt state because REST remains the source of truth.
+- **No server affinity requirement:** pushes are driven by the Redis-backed `StatusPublisher`,
+  so either transport can serve any analysis.
+- The mobile side swaps `RestPollingTransport` for a `WebSocketTransport` inside
+  `analysisTransportProvider` only — controllers, persistence, and UI are untouched.

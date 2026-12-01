@@ -25,6 +25,66 @@ REST API for Quisby-Rhinestone. It accepts URLs decoded from QR codes, analyzes 
 | **Sandbox worker** (`src/worker/`) | Dramatiq consumer. Opens each URL in a brand-new headless Chromium (own profile, workspace, and sandbox), checks every request and redirect hop against the destination policy, and extracts passive evidence and a capped screenshot. |
 | **Egress proxy** (`docker/egress-proxy/`) | Squid forward proxy and the worker's only route to the Internet. Resolves destinations itself and refuses private, loopback, link-local, metadata, and reserved addresses and non-web ports, independently of the worker's own checks. |
 
+## Components and networks
+
+```mermaid
+flowchart LR
+    subgraph device[User device]
+        M[Mobile app]
+    end
+    subgraph control[control network]
+        API[API container]
+        REDIS[(Redis - ephemeral, no persistence)]
+    end
+    subgraph sandbox[sandbox network - internal only]
+        W[Sandbox worker - fresh Chromium per job]
+    end
+    subgraph egressnet[egress network]
+        P[Squid egress proxy]
+    end
+    INT[(Internet)]
+    M -->|HTTPS POST/GET only the URL| API
+    API --> REDIS
+    W --> REDIS
+    W -->|all browsing forced through proxy| P
+    P --> INT
+    API -.no route.- P
+    W -.no direct route.- INT
+```
+
+*Trust boundaries: only the proxy reaches the internet; the worker cannot reach the control plane or the internet directly; Redis holds only TTL-bound ephemeral state.*
+
+## Analysis sequence
+
+```mermaid
+sequenceDiagram
+    participant M as Mobile app
+    participant A as API
+    participant R as Redis
+    participant W as Worker
+    participant P as Egress proxy
+    M->>A: POST /api/v1/analyses - url only
+    A->>A: validate syntax scheme policy DNS
+    A->>R: enqueue job, store queued record with TTL
+    A-->>M: 202 analysisId
+    W->>R: claim job with heartbeat lock
+    W->>W: fresh Chromium workspace profile
+    W->>P: navigate, every hop revalidated
+    P->>P: independent destination policy
+    W->>R: store report + screenshot with TTL
+    loop poll with backoff - 1s then 1.5s then 3s up to 60s
+        M->>A: GET /api/v1/analyses/id
+        A-->>M: queued or running
+    end
+    M->>A: GET /api/v1/analyses/id
+    A-->>M: completed report
+    M->>A: GET /api/v1/analyses/id/screenshot
+    A-->>M: JPEG - rendered as image only
+    M->>M: save historical copy locally
+```
+
+*A full analysis from submission to local archival; status and artifacts expire with the TTL.*
+
 How one analysis flows:
 
 1. `POST /api/v1/analyses` validates the URL (syntax, scheme, credentials, ports, blocked hosts, DNS) and enqueues a Dramatiq message containing only the analysis ID.
@@ -256,6 +316,8 @@ The full contract, including every error code, is defined in [`documentation/arc
 ## Related documentation
 
 - [API specification](../documentation/architecture/API_SPEC.md)
+- [Configuration reference](docs/CONFIGURATION.md)
+- [Sandbox worker](docs/WORKER.md)
 - [Architecture](../documentation/architecture/ARCHITECTURE.md)
 - [Data model](../documentation/architecture/DATA_MODEL.md)
 - [Security requirements](../documentation/security/SECURITY_REQUIREMENTS.md)

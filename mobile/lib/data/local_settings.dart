@@ -1,5 +1,6 @@
 import 'package:shared_preferences/shared_preferences.dart';
 
+/// How long scans are kept before automatic deletion; `manual` never deletes by age.
 enum RetentionPeriod {
   days7(Duration(days: 7), '7 days'),
   days30(Duration(days: 30), '30 days'),
@@ -52,6 +53,7 @@ class LocalSettings {
   );
 }
 
+/// Reads and writes `LocalSettings` in `shared_preferences`.
 class LocalSettingsStore {
   const new(this._prefs);
 

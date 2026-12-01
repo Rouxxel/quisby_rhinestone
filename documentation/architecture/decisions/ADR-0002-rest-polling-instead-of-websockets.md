@@ -81,3 +81,33 @@ This decision should be reconsidered if:
 - push-based completion becomes necessary for background use
 
 Any change should preserve the REST job model as the canonical state representation.
+
+## Addendum (2026-12-01): implemented migration path
+
+WebSockets may replace REST polling in the future. The implemented system is already
+structured so the switch requires no business-logic or UI rewrites:
+
+- **Mobile:** `AnalysisTransport` (`submit`, `watchStatus` as a `Stream`, `fetchScreenshot`)
+  is the only contract controllers and screens know. `RestPollingTransport` is selected in a
+  single Riverpod provider (`analysisTransportProvider`); a `WebSocketTransport` implementing
+  the same interface replaces it there and nowhere else.
+- **Backend:** `AnalysisService` and `StatusPublisher` are independent of HTTP objects; the
+  REST routers are thin adapters. Configuration already reserves `transports.websocket`
+  (`enabled: false`, endpoint prefix `/api/v1/ws`).
+- REST remains the canonical job-state representation in either case.
+
+### Explicit migration triggers
+
+Revisit this decision when any of these becomes measurable:
+
+1. **Polling load:** server request volume dominated by status polls at foreseeable user
+   numbers, or rate limits (120/minute default) interfering with legitimate use.
+2. **Latency/battery targets:** polling backoff demonstrably missing completion-notification
+   latency or radio-usage goals on mobile networks.
+3. **Live progress:** product requirements for sub-state progress (navigation stages,
+   redirect-by-redirect updates) rather than coarse status changes.
+
+Migration behavior, when triggered: WebSocket pushes status updates for one analysis after
+submission, REST polling remains as the fallback during migration, and both transports
+represent the same status lifecycle. See the "Future WebSocket transport" sections in
+`documentation/architecture/API_SPEC.md` and `documentation/architecture/ARCHITECTURE.md`.

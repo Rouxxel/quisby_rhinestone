@@ -378,3 +378,22 @@ Before production, simulate:
 5. sudden queue-flooding abuse
 
 These exercises will expose missing operational controls before real incidents do.
+
+---
+
+## Addendum: triage flow
+
+```mermaid
+flowchart TD
+    ALERT[Alert or user report] --> TRI{What is affected?}
+    TRI -->|suspected sandbox escape| ESC[SEVERE: stop worker containers - preserve images for forensics - rotate secrets]
+    TRI -->|SSRF or egress bypass| SSRF[SEVERE: block destination at proxy - audit Redis keys - review reports generated]
+    TRI -->|secret leak| LEAK[Rotate REDIS_PASSWORD and ABUSE_CH_AUTH_KEY - review gitleaks history - force-push remediation if committed]
+    TRI -->|data retention failure| RET[Audit TTLs - delete offending keys - patch and redeploy]
+    TRI -->|availability only| AVAIL[Scale workers - check rate limiting - review queue backlog]
+    ESC --> POST[Post-incident: update this document and the threat model]
+    SSRF --> POST
+    LEAK --> POST
+    RET --> POST
+    AVAIL --> POST
+```

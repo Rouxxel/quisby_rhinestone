@@ -11,6 +11,7 @@ library;
 
 import 'dart:io';
 
+/// Deployment environment selected at build time with `--dart-define=APP_ENV`.
 enum AppEnvironment {
   development,
   production;
@@ -22,6 +23,7 @@ enum AppEnvironment {
   };
 }
 
+/// Thrown at startup when the build-time configuration is invalid.
 class ConfigurationException implements Exception {
   const new(this.message);
 
@@ -31,6 +33,7 @@ class ConfigurationException implements Exception {
   String toString() => 'ConfigurationException: $message';
 }
 
+/// Immutable build-time configuration: environment and validated backend origin.
 class AppConfig {
   const new({required this.environment, required this.apiBaseUrl});
 

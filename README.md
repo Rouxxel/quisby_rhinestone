@@ -6,6 +6,29 @@ Quisby-Rhinestone is a privacy-focused mobile app for inspecting QR codes before
 
 > **Status:** under active development.
 
+## System overview
+
+```mermaid
+flowchart LR
+    subgraph Device
+        A[Flutter app - scan classify display]
+        B[(Local SQLite - user-controlled)]
+        A <--> B
+    end
+    subgraph Backend
+        C[FastAPI control plane]
+        D[(Redis - TTL-bound ephemeral state)]
+        E[Sandboxed worker - disposable Chromium]
+        F[Squid egress proxy]
+        C <--> D
+        D <--> E
+        E --> F
+    end
+    A -->|HTTPS - URL only| C
+    F --> G[Target website]
+```
+
+
 ## Key principles
 
 - **Never auto-act.** Every external action needs an explicit user decision.

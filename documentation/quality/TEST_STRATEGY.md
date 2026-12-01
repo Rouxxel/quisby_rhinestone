@@ -496,3 +496,37 @@ A security-critical feature is done only when:
 - abuse behavior is considered
 - documentation matches implementation
 - regressions are covered by automated tests where practical
+
+---
+
+## Addendum: CI test execution (as implemented)
+
+GitHub Actions now executes the strategy on every push/PR:
+
+```mermaid
+flowchart LR
+    PUSH[push or PR] --> M{mobile paths changed?}
+    PUSH --> B{backend paths changed?}
+    M --> FL[flutter analyze + test + coverage]
+    M --> APK[Android APK and AAB build]
+    M --> IOS[iOS no-codesign build on macOS]
+    B --> PY[ruff + mypy strict + pytest 396 tests]
+    B --> DKR[Docker image builds + Trivy + pip-audit]
+    PUSH --> SEC[gitleaks secret scan]
+    FL --> GATE[merge gate]
+    APK --> GATE
+    IOS --> GATE
+    PY --> GATE
+    DKR --> GATE
+    SEC --> GATE
+```
+
+Environment notes discovered in practice:
+
+- **Golden tests** are excluded in CI (`--exclude-tags golden`) because reference images were
+  rendered with Windows fonts; they remain a local visual aid.
+- **Browser integration tests** run on Ubuntu runners after relaxing the AppArmor
+  user-namespace restriction (`sysctl kernel.apparmor_restrict_unprivileged_userns=0`) -
+  the Chromium sandbox itself stays enabled, so CI tests the production configuration.
+- Backend coverage threshold (80%) is enforced via `pyproject.toml`; mobile coverage is
+  uploaded as an artifact.

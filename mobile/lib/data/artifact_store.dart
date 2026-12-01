@@ -7,6 +7,7 @@ import 'package:path/path.dart' as p;
 import 'package:quisby_rhinestone/core/storage/app_directories.dart';
 import 'package:uuid/uuid.dart';
 
+/// What an artifact file depicts: cropped code snapshot, opt-in full frame, sandbox page screenshot, or thumbnail.
 enum ArtifactType { qrSnapshot, fullFrame, pageScreenshot, thumbnail }
 
 /// `retained` artifacts belong to history entries; `cache` artifacts may be

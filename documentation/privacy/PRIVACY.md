@@ -371,3 +371,35 @@ Before beta or production use:
 - [x] No advertising or behavioral analytics are present.
 - [x] In-app copy accurately explains remote analysis.
 - [ ] A user-facing privacy policy has been reviewed before public release.
+
+---
+
+## Addendum: data export privacy posture (implemented in Phase 10)
+
+- Exports are **user-initiated only**; nothing is uploaded by the app itself.
+- The default **redacted** profile excludes raw scan content and classification detail;
+  the **complete** profile requires an extra explicit warning dialog.
+- Wi-Fi passwords cannot appear in any export because they are never persisted.
+- CSV cells are escaped against spreadsheet formula injection (`=`, `+`, `-`, `@`, tab, CR
+  are prefixed with an apostrophe) so an exported report cannot weaponize the user's own
+  spreadsheet application.
+- Temporary export files are deleted from the app's temp directory as soon as the system
+  share sheet closes. Once shared, the file is governed by the receiving provider and the
+  user's account security - this is stated in the export screen itself.
+- A future direct Google Drive upload would use OAuth sign-in; no third-party account
+  integration exists today, and no OAuth tokens are stored anywhere.
+
+## End-to-end data flow
+
+```mermaid
+flowchart TD
+    QR[QR code in the physical world] --> CAM[Camera frame - decoded on-device - discarded]
+    CAM --> PAYLOAD[Payload parsed on-device]
+    PAYLOAD --> LOCAL[(Local SQLite - redacted by default - user-controlled retention)]
+    PAYLOAD -->|only for URLs - user-initiated| API[Backend API - validated]
+    API --> REDIS[(Redis - UUID keys - TTL-bound - no URLs in key names)]
+    REDIS --> WORKER[Sandboxed worker - disposable browser]
+    WORKER -->|verdict indicators screenshot| REDIS
+    REDIS -->|polled by user| APP[Report rendered - copy stored locally if user keeps it]
+    WORKER -.->|artifacts destroyed with container| GONE[No server persistence beyond TTL]
+```

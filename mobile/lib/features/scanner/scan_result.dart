@@ -2,6 +2,7 @@ import 'dart:typed_data';
 
 import 'package:quisby_rhinestone/features/payload_result/payload.dart';
 
+/// How a scan was captured: live camera or a gallery image.
 enum ScanSource { camera, gallery }
 
 /// One scan, handed from the scanner to the result screen.

@@ -17,44 +17,31 @@ Safe QR Scanner is composed of three primary trust zones:
 
 The most important boundary is between the control plane and the sandbox execution plane. The public API must never directly execute untrusted web content in its own process or container.
 
-```text
-┌─────────────────────────────────────────────────────────────────┐
-│ Mobile application                                              │
-│                                                                 │
-│  Camera scanner → Payload classifier → Result/report interface  │
-│                          │                                      │
-│                          │ HTTPS, URL only                      │
-└──────────────────────────┼──────────────────────────────────────┘
-                           │
-                           ▼
-┌─────────────────────────────────────────────────────────────────┐
-│ API / control plane                                             │
-│                                                                 │
-│  REST API → validation → rate limiting → job creation           │
-│       │                                  │                      │
-│       │                                  ▼                      │
-│       │                      Ephemeral job/result store         │
-│       │                                  │                      │
-│       └────── status/results ◄───────────┘                      │
-│                          │                                      │
-│                          ▼                                      │
-│                      Job queue                                  │
-└──────────────────────────┼──────────────────────────────────────┘
-                           │
-                           ▼
-┌─────────────────────────────────────────────────────────────────┐
-│ Sandbox execution plane                                         │
-│                                                                 │
-│  Worker → disposable browser container/microVM → target URL     │
-│       │                                                         │
-│       ├─ screenshot                                             │
-│       ├─ redirect/TLS/HTTP metadata                             │
-│       ├─ behavior indicators                                    │
-│       └─ threat-intelligence enrichment                         │
-│                                                                 │
-│  Browser artifacts and downloads remain inside the sandbox.     │
-└─────────────────────────────────────────────────────────────────┘
+```mermaid
+flowchart TD
+    subgraph mobile[Mobile application]
+        CAM[Camera scanner] --> CLS[Payload classifier] --> UI[Result and report interface]
+    end
+    subgraph control[API and control plane]
+        API[REST API: validation, rate limiting, job creation]
+        STORE[(Ephemeral job and result store - Redis, TTL-bound)]
+        QUEUE[[Job queue]]
+        API --> STORE
+        API --> QUEUE
+    end
+    subgraph sandbox[Sandbox execution plane]
+        W[Worker] --> BR[Disposable browser container]
+        BR --> SS[screenshot]
+        BR --> META[redirect TLS HTTP metadata]
+        BR --> IND[behavior indicators]
+        BR --> TI[threat-intelligence enrichment]
+    end
+    UI -->|HTTPS - URL only| API
+    QUEUE --> W
+    BR --> TARGET[Target URL through egress proxy]
 ```
+
+*Trust zones: only the URL crosses from device to control plane; browser artifacts and downloads never leave the sandbox.*
 
 ---
 
@@ -158,27 +145,34 @@ This structure can remain simple for the MVP but prevents all product logic from
 
 Classification should occur entirely on-device:
 
-```text
-Raw QR string
-    ↓
-Trim/control-character inspection
-    ↓
-Known-format parsers
-    ├─ HTTP/HTTPS URL
-    ├─ WIFI:
-    ├─ tel:
-    ├─ sms:/smsto:
-    ├─ mailto:
-    ├─ geo:
-    ├─ MECARD/vCard
-    ├─ calendar data
-    ├─ payment/deep-link URI
-    └─ unknown
-    ↓
-Structured QrPayload model
-    ↓
-Type-specific result screen
+```mermaid
+flowchart TD
+    R[Raw QR string] --> T[Trim and control-character inspection]
+    T --> P{Known-format parsers}
+    P --> U[HTTP/HTTPS URL]
+    P --> W[WIFI:]
+    P --> TEL[tel:]
+    P --> SMS[sms: and smsto:]
+    P --> MAIL[mailto:]
+    P --> GEO[geo:]
+    P --> CARD[MECARD and vCard]
+    P --> CAL[calendar data]
+    P --> PAY[payment and deep-link URI]
+    P --> UNK[unknown]
+    U --> M[Structured QrPayload model]
+    W --> M
+    TEL --> M
+    SMS --> M
+    MAIL --> M
+    GEO --> M
+    CARD --> M
+    CAL --> M
+    PAY --> M
+    UNK --> M
+    M --> RS[Type-specific result screen]
 ```
+
+*Classification is side-effect free: parsing a URI never invokes it.*
 
 Classification must be side-effect free. Parsing a URI must not invoke it.
 
@@ -539,22 +533,15 @@ The system should treat browser compromise as a plausible event. Isolation shoul
 
 ### 7.3 Worker lifecycle
 
-```text
-Receive job
-    ↓
-Create per-job temporary workspace
-    ↓
-Start isolated browser/context
-    ↓
-Navigate with strict timeout
-    ↓
-Capture evidence
-    ↓
-Close browser
-    ↓
-Destroy profile/workspace/container
-    ↓
-Store sanitized result
+```mermaid
+flowchart TD
+    J[Receive job] --> W[Create per-job temporary workspace]
+    W --> BR[Start isolated browser and context]
+    BR --> N[Navigate with strict timeout]
+    N --> C[Capture evidence]
+    C --> CL[Close browser]
+    CL --> D[Destroy profile workspace container]
+    D --> R[Store sanitized result]
 ```
 
 Workers should be restartable. If a worker dies, the job should become `failed` or be retried only if the retry cannot amplify abuse.
@@ -785,16 +772,14 @@ The API should avoid returning fields named or valued as simply `safe`. Use `no_
 
 Threat intelligence should be implemented as an enrichment layer with source isolation.
 
-```text
-Final URL/domain
-    ↓
-ThreatIntelService
-    ├─ URL/domain blocklist source
-    ├─ phishing feed source
-    ├─ malware-hosting source
-    └─ optional commercial reputation provider
-    ↓
-Normalized threat matches
+```mermaid
+flowchart TD
+    U[Final URL and domain] --> T[ThreatIntelService]
+    BL[URL and domain blocklist source] --> T
+    PH[Phishing feed source] --> T
+    MW[Malware-hosting source] --> T
+    COM[Optional commercial reputation provider] --> T
+    T --> N[Normalized threat matches]
 ```
 
 Design requirements:
@@ -850,37 +835,35 @@ No PostgreSQL, object storage, account database, or cloud-synchronization servic
 
 ### 13.2 MVP production
 
-```text
-HTTPS load balancer / reverse proxy
-              ↓
-        FastAPI service
-              ↓
-       Redis/queue + ephemeral job state
-              ↓
-        sandbox workers
-              ↓
-          egress proxy
-              ↓
-            Internet
+```mermaid
+flowchart TD
+    LB[HTTPS load balancer and reverse proxy] --> API[FastAPI service]
+    API --> RQ[Redis queue and ephemeral job state]
+    RQ --> W[Sandbox workers]
+    W --> EG[Egress proxy]
+    EG --> NET[Internet]
 ```
 
 Redis is used as the queue broker and short-lived job/result store. This is acceptable because analysis data is temporary by design. Redis persistence/backups are not part of the product data model and should not be used to create long-term scan history.
 
 ### 13.3 Higher-assurance production
 
-```text
-Control plane infrastructure
-├── API nodes
-├── Redis/queue with short-lived analysis state
-└── minimal operational telemetry
-
-Separate sandbox infrastructure
-├── isolated worker nodes or microVM hosts
-├── no control-plane secrets
-├── restricted network namespace
-├── mandatory egress proxy
-└── aggressive instance replacement/patching
+```mermaid
+flowchart TD
+    subgraph CP[Control plane infrastructure]
+        APN[API nodes]
+        RQ2[Redis queue with short-lived analysis state]
+        TEL[Minimal operational telemetry]
+    end
+    subgraph SB[Separate sandbox infrastructure]
+        ISO[Isolated worker nodes or microVM hosts]
+        EG2[Mandatory egress proxy]
+        ISO --> EG2
+    end
+    CP -->|jobs only - no control-plane secrets in sandbox| SB
 ```
+
+*Sandbox nodes additionally: restricted network namespace and aggressive instance replacement and patching.*
 
 If future product requirements ever demand durable reports, sharing, or synchronized history, that would be a significant privacy and architecture change requiring a new decision record rather than an incidental extension.
 
@@ -1010,3 +993,21 @@ Alert on:
 5. Should the service accept only URLs classified client-side, or should it also accept full QR payload text for server-assisted classification?
 6. Should high-risk analyses preserve additional evidence for abuse investigation, and if so under what retention policy?
 7. What report schema version policy should be used so mobile clients and backend can evolve independently?
+
+## Future WebSocket transport (not implemented)
+
+> **Status: future design.** REST polling is the only transport today; see
+> [ADR-0002](decisions/ADR-0002-rest-polling-instead-of-websockets.md) for triggers.
+
+Both sides are already structured for the addition:
+
+- **Backend:** `AnalysisService` and `StatusPublisher` are transport-independent; REST routers
+  are thin adapters. Configuration reserves `transports.websocket` (`enabled: false`,
+  `/api/v1/ws`). A WebSocket layer would publish the same status lifecycle over Redis-backed
+  state, with REST remaining the canonical representation and the migration fallback.
+- **Mobile:** controllers and UI consume `AnalysisTransport` (`submit`, `watchStatus` as a
+  `Stream`, `fetchScreenshot`). A `WebSocketTransport` would be selected in the single
+  `analysisTransportProvider` without touching controllers, persistence, or screens.
+
+Message shapes, authentication/rate-limit considerations, and reconnection behavior are
+specified in [API_SPEC — Future WebSocket transport](API_SPEC.md).

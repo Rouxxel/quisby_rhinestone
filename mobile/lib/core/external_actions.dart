@@ -12,6 +12,7 @@ abstract interface class ExternalLauncher {
   Future<void> copy(String text);
 }
 
+/// External launcher backed by `url_launcher`; the only implementation that touches platform channels.
 class PlatformExternalLauncher implements ExternalLauncher {
   const new();
 

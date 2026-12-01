@@ -18,7 +18,7 @@ ENV PYTHONUNBUFFERED=1 \
 RUN apt-get update     && apt-get install -y --no-install-recommends python3-venv     && rm -rf /var/lib/apt/lists/*
 
 COPY requirements.txt requirements-worker.txt /tmp/
-RUN python3 -m venv /opt/venv && pip install -r /tmp/requirements-worker.txt && rm /tmp/requirements*.txt
+RUN python3 -m venv /opt/venv && pip install --upgrade "pip==26.3" "setuptools==84.2.1" && pip install -r /tmp/requirements-worker.txt && rm /tmp/requirements*.txt
 
 WORKDIR /app
 # The worker only needs configuration, models, policy, state, and worker code (no API routers or entry point)

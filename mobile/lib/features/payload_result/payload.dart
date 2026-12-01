@@ -4,6 +4,7 @@ library;
 
 import 'package:quisby_rhinestone/features/payload_result/url_heuristics.dart';
 
+/// Classification of a decoded QR payload.
 enum PayloadType { url, deepLink, wifi, phone, sms, email, contact, geo, calendar, payment, text, unknown }
 
 sealed class QrPayload {
@@ -18,6 +19,7 @@ sealed class QrPayload {
   bool get isSensitive => false;
 }
 
+/// A web link, with offline heuristic warnings.
 class UrlPayload extends QrPayload {
   const new(super.raw, {required this.uri, required this.warnings});
 
@@ -31,6 +33,7 @@ class UrlPayload extends QrPayload {
   bool get isSensitive => warnings.any((warning) => warning.code == UrlWarningCode.sensitiveParameters);
 }
 
+/// A non-http(s) URI or app deep link.
 class DeepLinkPayload extends QrPayload {
   const new(super.raw, {required this.scheme});
 
@@ -40,6 +43,7 @@ class DeepLinkPayload extends QrPayload {
   PayloadType get type => PayloadType.deepLink;
 }
 
+/// Wi-Fi encryption type parsed from the payload.
 enum WifiSecurity { open, wep, wpa, unknown }
 
 class WifiPayload extends QrPayload {
@@ -57,6 +61,7 @@ class WifiPayload extends QrPayload {
   bool get isSensitive => password != null && password!.isNotEmpty;
 }
 
+/// A telephone number.
 class PhonePayload extends QrPayload {
   const new(super.raw, {required this.number});
 
@@ -66,6 +71,7 @@ class PhonePayload extends QrPayload {
   PayloadType get type => PayloadType.phone;
 }
 
+/// An SMS number and draft body.
 class SmsPayload extends QrPayload {
   const new(super.raw, {required this.number, this.body});
 
@@ -76,6 +82,7 @@ class SmsPayload extends QrPayload {
   PayloadType get type => PayloadType.sms;
 }
 
+/// An email address with optional subject and body.
 class EmailPayload extends QrPayload {
   const new(super.raw, {required this.address, this.subject, this.body});
 
@@ -87,6 +94,7 @@ class EmailPayload extends QrPayload {
   PayloadType get type => PayloadType.email;
 }
 
+/// A contact card (MECARD or vCard) with its parsed fields.
 class ContactPayload extends QrPayload {
   const new(
     super.raw, {
@@ -112,6 +120,7 @@ class ContactPayload extends QrPayload {
   PayloadType get type => PayloadType.contact;
 }
 
+/// Geographic coordinates with an optional label query.
 class GeoPayload extends QrPayload {
   const new(super.raw, {required this.latitude, required this.longitude, this.query});
 
@@ -123,6 +132,7 @@ class GeoPayload extends QrPayload {
   PayloadType get type => PayloadType.geo;
 }
 
+/// A calendar event with time, location, and embedded links.
 class CalendarPayload extends QrPayload {
   const new(super.raw, {this.summary, this.start, this.end, this.location, this.urls = const []});
 
@@ -136,6 +146,7 @@ class CalendarPayload extends QrPayload {
   PayloadType get type => PayloadType.calendar;
 }
 
+/// A payment request (cryptocurrency, UPI); may only be copied, never opened.
 class PaymentPayload extends QrPayload {
   const new(super.raw, {required this.scheme, required this.address, this.amount, this.label});
 
@@ -149,6 +160,7 @@ class PaymentPayload extends QrPayload {
   PayloadType get type => PayloadType.payment;
 }
 
+/// Plain text, with any links embedded in it.
 class TextPayload extends QrPayload {
   const new(super.raw, {this.embeddedUrls = const []});
 
@@ -158,6 +170,7 @@ class TextPayload extends QrPayload {
   PayloadType get type => PayloadType.text;
 }
 
+/// Why a payload could not be classified.
 enum UnknownReason { empty, oversized, controlCharacters, malformed }
 
 class UnknownPayload extends QrPayload {

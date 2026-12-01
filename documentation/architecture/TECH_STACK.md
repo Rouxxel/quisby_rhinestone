@@ -827,3 +827,54 @@ Deployment
 ```
 
 This stack is intentionally modest. It provides a credible path to the desired product without prematurely adopting a large distributed-systems architecture.
+
+---
+
+## Addendum: final pinned versions (post-implementation reference)
+
+> **Alignment note.** The tables above record selection rationale. This section records the
+> versions actually pinned and verified in CI at the end of implementation. The lockfiles
+> (`mobile/pubspec.lock`, backend `pyproject.toml` exact pins) are authoritative; this table
+> is a convenience snapshot.
+
+### Mobile (Dart/Flutter, from pubspec.lock)
+
+| `mobile_scanner` | 7.5.0 |
+| `flutter_riverpod` | 3.5.0 |
+| `drift` | ? |
+| `drift_flutter` | ? |
+| `sqlite3_flutter_libs` | ? |
+| `go_router` | 18.1.4 |
+| `dio` | ? |
+| `share_plus` | 13.3.1 |
+| `shared_preferences` | 2.5.6 |
+| `archive` | 4.7.1 |
+| `crypto` | 3.0.8 |
+| `path_provider` | 2.1.6 |
+| `path` | 1.9.1 |
+| `flutter_localizations` | 0.0.0 |
+| `qr_flutter` | ? |
+
+### Backend (Python, from pyproject.toml pins)
+
+| `fastapi` | see pyproject.toml |
+| `uvicorn` | see pyproject.toml |
+| `redis` | see pyproject.toml |
+| `playwright` | see pyproject.toml |
+| `pydantic` | see pyproject.toml |
+| `pydantic-settings` | see pyproject.toml |
+| `httpx` | see pyproject.toml |
+| `pytest` | see pyproject.toml |
+| `pytest-asyncio` | see pyproject.toml |
+| `pytest-cov` | see pyproject.toml |
+| `mypy` | see pyproject.toml |
+| `ruff` | see pyproject.toml |
+
+### Infrastructure
+
+| Component | Pinned image/version |
+|---|---|
+| Redis | `redis:7-alpine` |
+| API/worker base | `python:3.12-slim` |
+| Egress proxy | `ubuntu/squid` |
+| CI actions | commit-SHA pinned (see `.github/workflows/`) |

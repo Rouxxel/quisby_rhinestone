@@ -19,6 +19,7 @@ final analysisTransportProvider = Provider<AnalysisTransport>((ref) {
 });
 
 @immutable
+/// Input for one remote analysis: the URL and the local scan entry it belongs to.
 class AnalysisRequest {
   const new({required this.url, this.scanEntryId});
 
@@ -34,9 +35,11 @@ class AnalysisRequest {
   int get hashCode => Object.hash(url, scanEntryId);
 }
 
+/// Coarse UI phase of the analysis flow.
 enum AnalysisPhase { idle, submitting, waiting, completed, failed }
 
 @immutable
+/// Everything the analysis screen renders: phase, status, report, screenshot, and error.
 class AnalysisViewState {
   const new({this.phase = AnalysisPhase.idle, this.snapshot, this.screenshot, this.error});
 

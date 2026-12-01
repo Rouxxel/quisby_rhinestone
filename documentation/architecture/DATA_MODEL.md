@@ -464,3 +464,77 @@ Introducing any of these would materially change the privacy and architecture mo
 3. Should local mobile history store full payloads at all for sensitive types, or only type/preview/metadata?
 4. Should screenshot bytes be capped aggressively enough for Redis memory safety?
 5. Does a 50 MB screenshot/artifact cap remain appropriate after measuring real compressed screenshot sizes?
+
+---
+
+## 14. Implemented SQLite schema and diagrams (post-implementation reference)
+
+> **Alignment note.** Sections 1-13 above capture the design-time model. This section
+> records the schema as actually implemented by drift migrations in
+> `mobile/lib/data/database/app_database.dart`. The full column reference is maintained in
+> [mobile/docs/LOCAL_DATA.md](../../mobile/docs/LOCAL_DATA.md).
+
+### 14.1 Final tables
+
+| Table | Purpose |
+|---|---|
+| `scan_entries` | one row per scan: payload type, redacted preview, full content (optional, except Wi-Fi passwords which are never stored), verdict cache, notes |
+| `analysis_report_copies` | server report JSON copies, linked to a scan entry, `is_stale` flag when server TTL expires |
+| `analysis_indicators` | flattened indicator rows for querying |
+| `redirect_hops` | redirect chains per report |
+| `scan_process_events` | per-scan transport/progress events for the timeline UI |
+| `local_artifacts` | metadata for QR snapshots and screenshots stored as files (never in-SQLite blobs) |
+| `export_jobs` | every export attempt: profile, file name, byte size, entry count, status, error |
+| schema migration metadata | drift-managed version rows |
+
+```mermaid
+erDiagram
+    scan_entries ||--o{ analysis_report_copies : has
+    scan_entries ||--o{ scan_process_events : records
+    scan_entries ||--o{ local_artifacts : may_have
+    analysis_report_copies ||--o{ analysis_indicators : flattened_into
+    analysis_report_copies ||--o{ redirect_hops : flattened_into
+    analysis_report_copies ||--o{ local_artifacts : screenshot_linkage
+    scan_entries {
+        int id PK
+        string payload_type
+        string redacted_preview
+        string full_content
+        string verdict
+        datetime scanned_at
+    }
+    analysis_report_copies {
+        int id PK
+        int scan_entry_id FK
+        string analysis_id
+        string report_json
+        bool is_stale
+    }
+    export_jobs {
+        int id PK
+        string status
+        string profile
+        string file_name
+        int byte_size
+        int entry_count
+        string error
+    }
+```
+
+### 14.2 Server-side ephemeral lifecycle
+
+```mermaid
+flowchart LR
+    POST[POST accepted] --> Q[queue key]
+    Q --> ST[status key: queued]
+    ST --> RUN[status: running]
+    RUN --> R[report key + TTL]
+    RUN --> SCR[screenshot key + TTL]
+    R --> EXP[TTL expiry - key gone]
+    SCR --> EXP
+    EXP --> NF[GET returns 404 - indistinguishable from never existed]
+```
+
+*TTL expectations in section 4 remain accurate: report and screenshot keys carry countdown
+TTLs (verified live in Phase 12); queue entries are consumed by workers. Redis keys are
+random UUIDs and SHA-256 hostname hashes - no raw URLs are used as key material.*

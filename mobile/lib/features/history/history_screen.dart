@@ -9,6 +9,7 @@ import 'package:quisby_rhinestone/design/ornaments/ornaments.dart';
 import 'package:quisby_rhinestone/design/theme.dart';
 import 'package:quisby_rhinestone/features/payload_result/payload.dart';
 
+/// Date filters for the history list.
 enum DateRange {
   any('Any time', null),
   day('24 hours', Duration(days: 1)),

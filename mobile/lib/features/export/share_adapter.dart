@@ -10,6 +10,7 @@ abstract interface class ShareAdapter {
   Future<bool> share(File file);
 }
 
+/// Share adapter backed by the platform share sheet (`share_plus`).
 class SystemShareAdapter implements ShareAdapter {
   const new();
 

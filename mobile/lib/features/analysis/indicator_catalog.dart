@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+/// One entry of the shared indicator catalog: severity, title, and plain-language explanation.
 class CatalogEntry {
   const new({required this.title, required this.explanation});
 

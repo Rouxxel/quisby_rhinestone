@@ -4,6 +4,7 @@ library;
 
 import 'dart:io';
 
+/// Stable codes for offline link warnings.
 enum UrlWarningCode {
   insecureHttp,
   ipLiteralHost,
@@ -18,6 +19,7 @@ enum UrlWarningCode {
   sensitiveParameters,
 }
 
+/// Severity of an offline link warning: info, caution, or danger.
 enum WarningSeverity { info, caution, danger }
 
 class UrlWarning {
@@ -28,6 +30,7 @@ class UrlWarning {
   final String message;
 }
 
+/// Offline link checks that run locally before any remote analysis exists.
 abstract final class UrlHeuristics {
   static const maxReasonableLength = 200;
 

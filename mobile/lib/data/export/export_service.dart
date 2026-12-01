@@ -35,6 +35,7 @@ class ExportOptions {
   final bool includeArtifacts;
 }
 
+/// Outcome of a completed export: the temporary ZIP file, entry count, byte size, and job id.
 class ExportResult {
   const new({required this.file, required this.entryCount, required this.byteSize, required this.jobId});
 

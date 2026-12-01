@@ -113,3 +113,14 @@ Review regenerated images before committing them.
 ## Assets
 
 Artwork and texture requirements, placeholders, and licenses are tracked in [`assets/ASSETS.md`](../assets/ASSETS.md).
+
+## Token hierarchy
+
+```mermaid
+flowchart TD
+    PRIM[Primitive values - exact hex colors spacing numbers font sizes] --> TOK[Semantic tokens - VictorianPalette VictorianSpacing VictorianTypography]
+    TOK --> THEME[VictorianTheme - ThemeData assembly]
+    THEME --> COMP[Components - wax seal parchment cards ornament dividers]
+    COMP --> SCREENS[Screens - scanner report export settings]
+    THEME -->|accessed via| EXT[Theme.of context - never hardcode primitives in screens]
+```

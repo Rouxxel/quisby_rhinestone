@@ -566,3 +566,41 @@ Before the first real-user deployment, all of the following must be true:
 - [ ] SSRF regression tests exist and pass.
 - [ ] Backend data-retention behavior is implemented and documented.
 - [ ] Local persistence, storage visibility, and deletion behavior are implemented and documented.
+
+---
+
+## Addendum: export-related threats (post-implementation review)
+
+| Threat | Mitigation as implemented |
+|---|---|
+| Exported CSV opened in a spreadsheet executes a formula crafted in QR content | Formula-injection escaping: leading `=`, `+`, `-`, `@`, tab, CR are prefixed with an apostrophe (OWASP guidance) |
+| Complete-profile export leaks raw payloads | Default is redacted; complete requires a second explicit warning dialog; Wi-Fi passwords are structurally absent because never stored |
+| Shared export persists in a third-party cloud (Drive etc.) outside app control | Disclosed in the export UI; export is user-initiated; the app itself never uploads; temp files deleted after sharing |
+| Export artifacts left in temp storage | ZIP lives only in the OS temp directory and is deleted when the share sheet closes; failures also recorded in `export_jobs` |
+| Future OAuth integration (Google Drive) token theft | Not implemented; when added, tokens must use platform secure storage and minimal scopes (`drive.file`) - recorded in ADR-0009 |
+
+## Trust boundaries (as deployed)
+
+```mermaid
+flowchart TD
+    subgraph user_device[User device - trust zone 1]
+        APP[Flutter app - on-device classification]
+        DB[(Local SQLite - excluded from backups)]
+    end
+    subgraph server[Server - trust zone 2 - control plane]
+        API[FastAPI]
+        REDIS[(Redis - no host exposure)]
+    end
+    subgraph sandbox_zone[Sandbox - trust zone 3 - untrusted execution]
+        WRK[Worker + Chromium]
+    end
+    INTERNET[Untrusted internet]
+    APP -->|HTTPS URL only| API
+    API --> REDIS
+    REDIS --> WRK
+    WRK -->|via egress proxy only| INTERNET
+    API -.->|cannot reach proxy or internet| BLOCKED[segmentation verified]
+```
+
+*Boundary verification evidence: [VERIFICATION-2026-12-01](VERIFICATION-2026-12-01.md) -
+SSRF blocked at both application and egress layers, Redis unexposed, zero URL leakage in logs.*

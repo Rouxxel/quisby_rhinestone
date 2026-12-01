@@ -431,3 +431,38 @@ If Redis persistence is enabled for queue reliability, its retention implication
 6. Can workers run under gVisor or a stronger runtime in the chosen environment?
 7. How will browser images be patched and redeployed regularly?
 8. Who owns production abuse and security alert response?
+
+---
+
+## Addendum: implemented deployment topology and CI/CD
+
+```mermaid
+flowchart TD
+    subgraph gh[GitHub]
+        TAG[v* tag push] --> REL[release workflow]
+        REL --> APK[signed or unsigned APK + AAB]
+        REL --> GHCR[ghcr.io api and worker images]
+        REL --> NOTES[GitHub release + generated changelog]
+    end
+    subgraph host[Deployment host]
+        COMPOSE[docker compose]
+        API[api container]
+        WRK[worker containers - disposable browsers]
+        REDIS[(redis - internal network only)]
+        PROXY[egress proxy - squid - no access logs]
+    end
+    GHCR --> COMPOSE
+    COMPOSE --> API
+    COMPOSE --> WRK
+    COMPOSE --> REDIS
+    COMPOSE --> PROXY
+```
+
+Operational facts verified in Phase 12:
+
+- The stack runs with only `REDIS_PASSWORD` and `ABUSE_CH_AUTH_KEY` configured; everything
+  else has working defaults (see [backend/docs/CONFIGURATION.md](../../backend/docs/CONFIGURATION.md)).
+- On Docker Desktop (Windows/macOS), gVisor is unavailable; production Linux hosts should
+  apply `backend/docker-compose.gvisor.yml` (ADR-0008).
+- Image vulnerability scanning (Trivy) and dependency auditing (pip-audit) run in CI and
+  fail the build on fixable CRITICAL/HIGH findings.
