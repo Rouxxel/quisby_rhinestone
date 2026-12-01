@@ -47,28 +47,31 @@ Each supplied file needs: its source, the author, and a license that allows use 
 
 ## Supplied assets
 
-All branding artwork was supplied by the project owner (Sebastian Russo), November 2026. The emblem and logo were generated with Google Gemini; the icon pack was produced with appicon.co from the emblem. Confirm that Google's Gemini terms permit commercial use for the generating account before store publication.
+All branding artwork was supplied by the project owner (Sebastian Russo). The current (v3) emblem and the icon pack were supplied in December 2026; the v3 emblem was generated with Google Gemini and the icon pack produced with appicon.co from it. Confirm that Google's Gemini terms permit commercial use for the generating account before store publication.
 
 | File | Description | Used for |
 |---|---|---|
-| `branding/source/init_logo.jpeg` | Original logo: emblem with "QUISBY-RHINESTONE" wordmark on off-white | Source of `logo.png` |
-| `branding/source/init_logo_no_text.jpeg` | Original emblem without wordmark | Source of `emblem.png`, `splash.png`, backend favicon |
-| `branding/logo.png` | Logo with the background keyed out, trimmed | In-app branding, store listing |
-| `branding/emblem_inapp.webp` | Emblem downscaled to 384 px wide for in-app display | Settings screen About section |
-| `branding/emblem.png` | Emblem with the background keyed out, trimmed | In-app branding |
-| `branding/splash.png` | Emblem centered on a transparent 1152 × 1152 canvas (central 60%) | Native splash screens (`flutter_native_splash.yaml`) |
+| `others/logo_v3.jpeg` | v3 emblem: crowned shield with QR motif and fleur-de-lis on deep purple `#38182F` | Master artwork for all v3 branding |
+| `branding/logo.png` | The v3 emblem upscaled to 1024 px | In-app branding, store listing |
+| `branding/emblem.png` | Same as `logo.png` | In-app branding |
+| `branding/emblem_inapp.webp` | Emblem downscaled to 384 px for in-app display | Settings screen About section |
+| `branding/splash.png` | Full-bleed 1152 × 1152 splash: emblem centred at 60%, purple extended by edge replication so there is no tile seam | Native splash screens (`flutter_native_splash.yaml`) |
 | `branding/app_icons/` | appicon.co pack: iOS `AppIcon.appiconset`, iOS 26 `AppIcon.icon`, Android mipmaps, adaptive foreground, store icons | Launcher icons |
+| `branding/source/init_logo.jpeg`, `init_logo_no_text.jpeg` | v1 artwork (superseded by v3, kept for reference) | — |
+| `others/logo_v2.jpeg` | v2 artwork (superseded, kept for reference) | — |
+| `images/ornaments/fleur_de_lis.png` | Fleur-de-lis extracted from the v3 emblem, purple keyed out by colour distance with fringe unmixing | `AmbientFleurs` background ornament |
 
 Wiring:
 
 - iOS: `ios/Runner/Assets.xcassets/AppIcon.appiconset/` is copied from `branding/app_icons/Assets.xcassets/AppIcon.appiconset/`.
-- Android: `mipmap-*/ic_launcher.png` come from the pack; the adaptive icon uses the pack's `adaptive-foreground.png` (scaled into `drawable-*/ic_launcher_foreground.png`) on the matching cream background `#F6F5F0`.
-- Splash: `dart run flutter_native_splash:create` (config: `flutter_native_splash.yaml`).
-- Backend: `backend/src/core_specs/assets/favicon.ico` (16–64 px) is generated from the emblem.
+- Android: `mipmap-*/ic_launcher.png` come from the pack; the adaptive icon uses the pack's `adaptive-foreground.png` (scaled into `drawable-*/ic_launcher_foreground.png`) on the matching deep purple background `#38182F`.
+- Splash: `dart run flutter_native_splash:create` (config: `flutter_native_splash.yaml`); the splash background colour is `#38182F` in both light and dark mode so the full-bleed artwork blends seamlessly.
+- Backend: `backend/src/core_specs/assets/favicon.ico` (16–64 px) is generated from the v3 emblem.
 
-Background removal for `logo.png`, `emblem.png`, and `splash.png` keys out the off-white backdrop and un-premultiplies the edges to avoid a cream halo.
+Why the v3 emblem is not keyed out: the artwork intentionally reuses the same deep purple for the backdrop, the QR dark modules, and the wood-panel shadows, so colour keying cannot separate background from content. Instead the purple is treated as part of the brand: splash and adaptive-icon backgrounds match it exactly.
 
 Known limitations of the supplied artwork:
 
 - the QR pattern inside the emblem is blurred in the original;
-- the icon pack squeezes the wide emblem into a square, so the ring appears slightly oval in the launcher icons.
+- the icon pack squeezes the wide emblem into a square, so the ring appears slightly oval in the launcher icons;
+- the v3 master is 663 × 664 px, so large-format uses are mild upscales.

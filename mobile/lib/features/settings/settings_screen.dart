@@ -40,7 +40,14 @@ class SettingsScreen extends StatelessWidget {
           Center(
             child: Column(
               children: [
-                Image.asset('assets/branding/emblem_inapp.webp', width: 120, semanticLabel: 'Quisby-Rhinestone emblem'),
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(18),
+                  child: Image.asset(
+                    'assets/branding/emblem_inapp.webp',
+                    width: 120,
+                    semanticLabel: 'Quisby-Rhinestone emblem',
+                  ),
+                ),
                 const SizedBox(height: 8),
                 Text('Quisby-Rhinestone', style: Theme.of(context).textTheme.titleMedium),
                 Text('Scan QR codes without trusting them', style: Theme.of(context).textTheme.bodySmall),

@@ -1,14 +1,14 @@
 # Native splash screens generated from assets/branding/ (see assets/ASSETS.md).
 # Regenerate with: dart run flutter_native_splash:create
-# The emblem's purple details need a light background, so dark mode also uses ivory.
+# The v3 emblem is a purple tile; the splash background matches it exactly so the tile edges disappear.
 flutter_native_splash:
-  color: "#FBF7EE"
+  color: "#38182F"
   image: assets/branding/splash.png
-  color_dark: "#FBF7EE"
+  color_dark: "#38182F"
   image_dark: assets/branding/splash.png
   android_12:
-    color: "#FBF7EE"
+    color: "#38182F"
     image: assets/branding/splash.png
-    color_dark: "#FBF7EE"
+    color_dark: "#38182F"
     image_dark: assets/branding/splash.png
   fullscreen: false

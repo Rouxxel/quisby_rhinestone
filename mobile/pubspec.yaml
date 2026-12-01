@@ -61,6 +61,7 @@ flutter:
   assets:
     - assets/catalog/indicator_catalog.json
     - assets/branding/emblem_inapp.webp
+    - assets/images/ornaments/fleur_de_lis.png
 
   # Bundled Open Font License typefaces (licenses in each folder); no runtime font fetching.
   fonts:

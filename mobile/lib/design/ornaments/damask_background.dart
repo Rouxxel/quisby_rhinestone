@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
+import 'package:quisby_rhinestone/design/ornaments/ambient_fleurs.dart';
 import 'package:quisby_rhinestone/design/theme.dart';
 import 'package:quisby_rhinestone/design/tokens.dart';
 
@@ -20,7 +21,15 @@ class DamaskBackground extends StatelessWidget {
     // A Material (not a ColoredBox) so list tiles and switches on top keep their ink splashes
     return Material(
       color: theme.colorScheme.surface,
-      child: CustomPaint(painter: _DamaskPainter(theme.ornaments, tile), child: child),
+      child: CustomPaint(
+        painter: _DamaskPainter(theme.ornaments, tile),
+        child: Stack(
+          children: [
+            const Positioned.fill(child: AmbientFleurs()),
+            child,
+          ],
+        ),
+      ),
     );
   }
 }
