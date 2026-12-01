@@ -44,10 +44,10 @@ async def submit(client: httpx.AsyncClient) -> tuple[int, str | None]:
         return 0, None
 
 
-async def wait_terminal(client: httpx.AsyncClient, analysis_id: str, timeout: float = 600) -> dict:
+async def wait_terminal(client: httpx.AsyncClient, analysis_id: str, deadline_seconds: float = 600) -> dict:
     """Poll until the analysis reaches a terminal state; return timing details."""
     start = time.monotonic()
-    while time.monotonic() - start < timeout:
+    while time.monotonic() - start < deadline_seconds:
         try:
             r = await client.get(f"/api/v1/analyses/{analysis_id}", timeout=10)
             if r.status_code == 200:
@@ -59,10 +59,10 @@ async def wait_terminal(client: httpx.AsyncClient, analysis_id: str, timeout: fl
                         "status": status,
                         "latency": time.monotonic() - start,
                     }
-        except Exception:
-            pass
+        except Exception as exc:  # transient poll failure; keep waiting until the deadline
+            print(f"  poll error for {analysis_id}: {exc}")
         await asyncio.sleep(2)
-    return {"id": analysis_id, "status": "timeout", "latency": timeout}
+    return {"id": analysis_id, "status": "timeout", "latency": deadline_seconds}
 
 
 async def baseline(client: httpx.AsyncClient) -> float:
@@ -155,7 +155,8 @@ async def main() -> None:
 
     REPORT_PATH.write_text(json.dumps(report, indent=2), encoding="utf-8")
     print(f"\nreport written to {REPORT_PATH}")
-    print(json.dumps({k: v for k, v in report.items() if k in ("baseline_seconds", "burst", "outcomes", "latency_seconds", "queue_wait_seconds")}, indent=2))
+    keys = ("baseline_seconds", "burst", "outcomes", "latency_seconds", "queue_wait_seconds")
+    print(json.dumps({k: v for k, v in report.items() if k in keys}, indent=2))
 
 
 if __name__ == "__main__":

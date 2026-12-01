@@ -54,6 +54,7 @@ All branding artwork was supplied by the project owner (Sebastian Russo), Novemb
 | `branding/source/init_logo.jpeg` | Original logo: emblem with "QUISBY-RHINESTONE" wordmark on off-white | Source of `logo.png` |
 | `branding/source/init_logo_no_text.jpeg` | Original emblem without wordmark | Source of `emblem.png`, `splash.png`, backend favicon |
 | `branding/logo.png` | Logo with the background keyed out, trimmed | In-app branding, store listing |
+| `branding/emblem_inapp.webp` | Emblem downscaled to 384 px wide for in-app display | Settings screen About section |
 | `branding/emblem.png` | Emblem with the background keyed out, trimmed | In-app branding |
 | `branding/splash.png` | Emblem centered on a transparent 1152 × 1152 canvas (central 60%) | Native splash screens (`flutter_native_splash.yaml`) |
 | `branding/app_icons/` | appicon.co pack: iOS `AppIcon.appiconset`, iOS 26 `AppIcon.icon`, Android mipmaps, adaptive foreground, store icons | Launcher icons |

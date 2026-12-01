@@ -24,9 +24,7 @@ void main() {
     String? lastId;
     for (var i = 0; i < 2000; i++) {
       t.clock.now = t.clock.now.add(const Duration(minutes: 1));
-      lastId = await t.repository.saveScan(
-        t.scan('https://example$i.test/path?q=$i'),
-      );
+      lastId = await t.repository.saveScan(t.scan('https://example$i.test/path?q=$i'));
       if (i % 10 == 0) {
         await t.repository.saveReportCopy(lastId, report);
       }

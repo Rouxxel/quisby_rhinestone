@@ -60,6 +60,7 @@ flutter:
   # Shared with the backend (backend/src/core_specs/catalog/); a test keeps the copies identical.
   assets:
     - assets/catalog/indicator_catalog.json
+    - assets/branding/emblem_inapp.webp
 
   # Bundled Open Font License typefaces (licenses in each folder); no runtime font fetching.
   fonts:
