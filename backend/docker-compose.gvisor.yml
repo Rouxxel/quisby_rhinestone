@@ -1,0 +1,13 @@
+# Optional hardening override for Linux hosts with gVisor (runsc) installed.
+#
+#   docker compose -f docker-compose.yml -f docker-compose.gvisor.yml up -d --build
+#
+# gVisor adds a user-space kernel boundary around the sandbox worker, so a
+# browser exploit escaping Chromium must then also escape runsc before it can
+# attack the host kernel. See documentation/architecture/decisions/ADR-0008-gvisor-evaluation.md.
+#
+# Host setup (native Linux only; not supported on Docker Desktop for Windows/macOS):
+#   https://gvisor.dev/docs/user_guide/install/
+services:
+  worker:
+    runtime: runsc

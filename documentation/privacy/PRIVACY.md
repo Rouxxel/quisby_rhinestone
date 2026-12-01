@@ -355,19 +355,19 @@ This is not final legal copy, but represents the intended product posture:
 
 Before beta or production use:
 
-- [ ] Remote analysis request contains only the URL required for analysis.
-- [ ] Non-URL payloads are not transmitted by default.
-- [ ] Backend retention periods are implemented, not merely documented.
-- [ ] Screenshot expiration is implemented.
-- [ ] Browser profiles/workspaces are deleted after jobs.
-- [ ] Application logs do not routinely contain full scanned URLs.
-- [ ] Threat-intelligence provider sharing is documented.
-- [ ] Local history can be disabled and cleared.
-- [ ] Data & Storage screen shows total and category-level local usage.
-- [ ] Individual, category-level, cache, all-scan/report-content deletion, and app-reset flows are implemented and tested.
-- [ ] Local retention/storage-cap behavior is implemented and disclosed.
-- [ ] Platform backup inclusion/exclusion for local scan data is implemented and disclosed.
-- [ ] Sensitive values are redacted by default in the UI.
-- [ ] No advertising or behavioral analytics are present.
-- [ ] In-app copy accurately explains remote analysis.
+- [x] Remote analysis request contains only the URL required for analysis.
+- [x] Non-URL payloads are not transmitted by default.
+- [x] Backend retention periods are implemented, not merely documented.
+- [x] Screenshot expiration is implemented.
+- [x] Browser profiles/workspaces are deleted after jobs.
+- [x] Application logs do not routinely contain full scanned URLs.
+- [x] Threat-intelligence provider sharing is documented.
+- [x] Local history can be disabled and cleared.
+- [x] Data & Storage screen shows total and category-level local usage.
+- [x] Individual, category-level, cache, all-scan/report-content deletion, and app-reset flows are implemented and tested.
+- [x] Local retention/storage-cap behavior is implemented and disclosed.
+- [x] Platform backup inclusion/exclusion for local scan data is implemented and disclosed.
+- [x] Sensitive values are redacted by default in the UI.
+- [x] No advertising or behavioral analytics are present.
+- [x] In-app copy accurately explains remote analysis.
 - [ ] A user-facing privacy policy has been reviewed before public release.

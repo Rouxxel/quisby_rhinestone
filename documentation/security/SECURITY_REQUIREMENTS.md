@@ -23,30 +23,30 @@ Requirements are grouped by severity:
 
 ### Mandatory
 
-- [ ] Scanning a QR code never automatically opens a URL or invokes an external action.
-- [ ] Payload parsing/classification is side-effect free.
-- [ ] Deep links and custom URI schemes are never invoked automatically.
-- [ ] External opening requires explicit user action.
-- [ ] High-risk or suspicious destinations require an additional warning before external opening.
-- [ ] Backend communication uses HTTPS outside local development.
-- [ ] Non-URL payloads are not submitted for remote web analysis.
-- [ ] Wi-Fi passwords and token-like secrets are redacted by default.
-- [ ] Target HTML, JavaScript, and downloaded files are never rendered or executed as live content in the app.
+- [x] Scanning a QR code never automatically opens a URL or invokes an external action.
+- [x] Payload parsing/classification is side-effect free.
+- [x] Deep links and custom URI schemes are never invoked automatically.
+- [x] External opening requires explicit user action.
+- [x] High-risk or suspicious destinations require an additional warning before external opening.
+- [x] Backend communication uses HTTPS outside local development.
+- [x] Non-URL payloads are not submitted for remote web analysis.
+- [x] Wi-Fi passwords and token-like secrets are redacted by default.
+- [x] Target HTML, JavaScript, and downloaded files are never rendered or executed as live content in the app.
 
 ### Important
 
-- [ ] User can disable or clear local scan history.
-- [ ] Data & Storage screen accurately exposes local storage usage by category.
-- [ ] Individual deletion removes associated SQLite rows and artifact files.
-- [ ] “Delete all scan/report data” clears scan history, local report copies, screenshots/artifacts, and related temporary cache.
-- [ ] Resetting application preferences is separate from deleting scan/report content and requires clear confirmation.
-- [ ] Local retention/storage-cap cleanup cannot delete data outside application-owned storage.
-- [ ] Android/iOS cloud-backup inclusion or exclusion for scan history and artifacts is explicitly configured.
-- [ ] Bulk deletion accounts for SQLite vacuuming or otherwise accurately reports database file size.
-- [ ] Production builds do not log full sensitive payloads or local database contents.
-- [ ] API responses are validated defensively before display.
-- [ ] Screenshots are rendered as images only, never as markup or active content.
-- [ ] App backgrounding/interruption does not cause repeated unintended submissions.
+- [x] User can disable or clear local scan history.
+- [x] Data & Storage screen accurately exposes local storage usage by category.
+- [x] Individual deletion removes associated SQLite rows and artifact files.
+- [x] “Delete all scan/report data” clears scan history, local report copies, screenshots/artifacts, and related temporary cache.
+- [x] Resetting application preferences is separate from deleting scan/report content and requires clear confirmation.
+- [x] Local retention/storage-cap cleanup cannot delete data outside application-owned storage.
+- [x] Android/iOS cloud-backup inclusion or exclusion for scan history and artifacts is explicitly configured.
+- [x] Bulk deletion accounts for SQLite vacuuming or otherwise accurately reports database file size.
+- [x] Production builds do not log full sensitive payloads or local database contents.
+- [x] API responses are validated defensively before display.
+- [x] Screenshots are rendered as images only, never as markup or active content.
+- [x] App backgrounding/interruption does not cause repeated unintended submissions.
 
 ### Enhancement
 
@@ -60,26 +60,26 @@ Requirements are grouped by severity:
 
 ### Mandatory
 
-- [ ] API validates request body schema strictly.
-- [ ] Maximum request body size is enforced.
-- [ ] Maximum URL length is enforced.
-- [ ] Only `http` and `https` URLs are accepted for analysis.
-- [ ] malformed URLs are rejected.
-- [ ] initial direct private/loopback/link-local/reserved destination validation exists.
-- [ ] redirect destinations are revalidated during worker navigation.
-- [ ] browsing does not occur inside the public API process/container.
-- [ ] analysis jobs are asynchronous and resource bounded.
-- [ ] queue/backpressure behavior prevents unbounded job accumulation.
-- [ ] production error responses do not include stack traces or internal topology.
+- [x] API validates request body schema strictly.
+- [x] Maximum request body size is enforced.
+- [x] Maximum URL length is enforced.
+- [x] Only `http` and `https` URLs are accepted for analysis.
+- [x] malformed URLs are rejected.
+- [x] initial direct private/loopback/link-local/reserved destination validation exists.
+- [x] redirect destinations are revalidated during worker navigation.
+- [x] browsing does not occur inside the public API process/container.
+- [x] analysis jobs are asynchronous and resource bounded.
+- [x] queue/backpressure behavior prevents unbounded job accumulation.
+- [x] production error responses do not include stack traces or internal topology.
 
 ### Important
 
-- [ ] API responses use versioned schemas.
-- [ ] stable machine-readable error codes are provided.
-- [ ] full URLs are minimized/redacted in application logs.
-- [ ] report and artifact identifiers are random and unguessable.
-- [ ] per-client and global rate limits are configured.
-- [ ] duplicate canonical URL analysis is deduplicated or cooled down.
+- [x] API responses use versioned schemas.
+- [x] stable machine-readable error codes are provided.
+- [x] full URLs are minimized/redacted in application logs.
+- [x] report and artifact identifiers are random and unguessable.
+- [x] per-client and global rate limits are configured.
+- [x] duplicate canonical URL analysis is deduplicated or cooled down.
 
 ### Enhancement
 
@@ -92,29 +92,29 @@ Requirements are grouped by severity:
 
 ### Mandatory
 
-- [ ] Application logic blocks loopback addresses.
-- [ ] Application logic blocks RFC1918 private IPv4 ranges.
-- [ ] Application logic blocks link-local addresses.
-- [ ] Application logic blocks cloud metadata endpoints, including `169.254.169.254`.
-- [ ] Application logic blocks multicast/reserved/special-use ranges as appropriate.
-- [ ] IPv6 loopback/link-local/private forms are handled.
-- [ ] unusual IP representations are tested.
-- [ ] redirects to prohibited destinations are blocked.
-- [ ] redirects to unsupported schemes are blocked.
-- [ ] egress enforcement exists independently of application-level validation.
-- [ ] worker outbound traffic cannot directly access internal service subnets.
-- [ ] worker outbound ports are restricted to required web ports unless explicitly justified.
+- [x] Application logic blocks loopback addresses.
+- [x] Application logic blocks RFC1918 private IPv4 ranges.
+- [x] Application logic blocks link-local addresses.
+- [x] Application logic blocks cloud metadata endpoints, including `169.254.169.254`.
+- [x] Application logic blocks multicast/reserved/special-use ranges as appropriate.
+- [x] IPv6 loopback/link-local/private forms are handled.
+- [x] unusual IP representations are tested.
+- [x] redirects to prohibited destinations are blocked.
+- [x] redirects to unsupported schemes are blocked.
+- [x] egress enforcement exists independently of application-level validation.
+- [x] worker outbound traffic cannot directly access internal service subnets.
+- [x] worker outbound ports are restricted to required web ports unless explicitly justified.
 
 ### Important
 
-- [ ] DNS resolution and connection behavior are designed to reduce rebinding/time-of-check gaps.
+- [x] DNS resolution and connection behavior are designed to reduce rebinding/time-of-check gaps.
 - [ ] egress policy violations are counted and alerted.
-- [ ] egress proxy failure causes worker failure/unknown state rather than unrestricted access.
+- [x] egress proxy failure causes worker failure/unknown state rather than unrestricted access.
 
 ### Enhancement
 
-- [ ] separate sandbox network namespace or dedicated worker subnet is used.
-- [ ] network-level deny-by-default policy is centrally managed.
+- [x] separate sandbox network namespace or dedicated worker subnet is used.
+- [x] network-level deny-by-default policy is centrally managed.
 
 ---
 
@@ -122,25 +122,25 @@ Requirements are grouped by severity:
 
 ### Mandatory
 
-- [ ] Browser execution occurs outside the public API process/container.
-- [ ] every job uses a fresh browser context/profile.
-- [ ] browser state is destroyed after every job.
-- [ ] worker/browser runs as non-root.
-- [ ] strict maximum navigation/analysis duration exists.
-- [ ] memory, CPU, process-count, and response-byte limits exist.
-- [ ] downloaded files remain inside the sandbox.
-- [ ] downloads are never exposed through the client API.
-- [ ] workers do not possess unrelated persistent-data, cloud, or signing credentials.
-- [ ] no sensitive host directories are mounted into browser/worker containers.
+- [x] Browser execution occurs outside the public API process/container.
+- [x] every job uses a fresh browser context/profile.
+- [x] browser state is destroyed after every job.
+- [x] worker/browser runs as non-root.
+- [x] strict maximum navigation/analysis duration exists.
+- [x] memory, CPU, process-count, and response-byte limits exist.
+- [x] downloaded files remain inside the sandbox.
+- [x] downloads are never exposed through the client API.
+- [x] workers do not possess unrelated persistent-data, cloud, or signing credentials.
+- [x] no sensitive host directories are mounted into browser/worker containers.
 
 ### Important
 
-- [ ] containers run without privileged mode.
-- [ ] Linux capabilities are dropped where practical.
-- [ ] root filesystem is read-only where practical.
-- [ ] writable storage is limited to temporary per-job directories.
+- [x] containers run without privileged mode.
+- [x] Linux capabilities are dropped where practical.
+- [x] root filesystem is read-only where practical.
+- [x] writable storage is limited to temporary per-job directories.
 - [ ] browser/container images are patched on a defined cadence.
-- [ ] worker failure cannot poison subsequent jobs.
+- [x] worker failure cannot poison subsequent jobs.
 
 ### Enhancement
 
@@ -154,18 +154,18 @@ Requirements are grouped by severity:
 
 ### Mandatory
 
-- [ ] Only approved artifact types are exposed, initially screenshots and JSON metadata.
-- [ ] artifacts expire automatically.
-- [ ] artifact access is mediated by the API or short-lived controlled URLs.
-- [ ] artifact storage keys are non-user-controlled and unguessable.
-- [ ] raw HTML/JavaScript/downloads are not client-accessible artifacts.
-- [ ] screenshots are served with correct content types and safe cache controls.
+- [x] Only approved artifact types are exposed, initially screenshots and JSON metadata.
+- [x] artifacts expire automatically.
+- [x] artifact access is mediated by the API or short-lived controlled URLs.
+- [x] artifact storage keys are non-user-controlled and unguessable.
+- [x] raw HTML/JavaScript/downloads are not client-accessible artifacts.
+- [x] screenshots are served with correct content types and safe cache controls.
 
 ### Important
 
 - [ ] artifact deletion failures are monitored.
-- [ ] artifact checksums or integrity metadata are stored where useful.
-- [ ] artifact storage permissions follow least privilege.
+- [x] artifact checksums or integrity metadata are stored where useful.
+- [x] artifact storage permissions follow least privilege.
 
 ---
 
@@ -173,22 +173,22 @@ Requirements are grouped by severity:
 
 ### Mandatory
 
-- [ ] Analysis requests contain only the URL needed for analysis.
-- [ ] No advertising or behavioral analytics receive scan contents.
-- [ ] Sensitive values are redacted in mobile UI by default.
-- [ ] report/screenshot retention is implemented and time-limited.
-- [ ] browser workspaces are deleted after jobs.
-- [ ] secrets are never written to logs.
-- [ ] full URLs are avoided or minimized in routine logs.
+- [x] Analysis requests contain only the URL needed for analysis.
+- [x] No advertising or behavioral analytics receive scan contents.
+- [x] Sensitive values are redacted in mobile UI by default.
+- [x] report/screenshot retention is implemented and time-limited.
+- [x] browser workspaces are deleted after jobs.
+- [x] secrets are never written to logs.
+- [x] full URLs are avoided or minimized in routine logs.
 
 ### Important
 
 - [ ] production access to artifacts is role-restricted and auditable.
-- [ ] local history can be disabled/cleared.
-- [ ] local storage usage is visible and deletion behavior is tested.
-- [ ] sensitive non-URL payloads are redacted or omitted from persistent local history according to settings.
-- [ ] threat-intelligence provider sharing is documented and minimized.
-- [ ] crash reporting, if added, strips scan contents and URLs.
+- [x] local history can be disabled/cleared.
+- [x] local storage usage is visible and deletion behavior is tested.
+- [x] sensitive non-URL payloads are redacted or omitted from persistent local history according to settings.
+- [x] threat-intelligence provider sharing is documented and minimized.
+- [x] crash reporting, if added, strips scan contents and URLs.
 
 ---
 
@@ -196,18 +196,18 @@ Requirements are grouped by severity:
 
 ### Mandatory
 
-- [ ] backend dependencies are pinned in a valid UTF-8 requirements/lock file.
-- [ ] mobile dependencies are pinned through lockfiles.
-- [ ] production builds do not use unknown floating dependency versions.
-- [ ] unnecessary dependencies are avoided.
-- [ ] browser and container base images come from trusted sources.
+- [x] backend dependencies are pinned in a valid UTF-8 requirements/lock file.
+- [x] mobile dependencies are pinned through lockfiles.
+- [x] production builds do not use unknown floating dependency versions.
+- [x] unnecessary dependencies are avoided.
+- [x] browser and container base images come from trusted sources.
 
 ### Important
 
-- [ ] dependency vulnerability scanning runs in CI.
-- [ ] newly introduced packages are reviewed for maintenance, license, and security posture.
-- [ ] image vulnerability scanning is performed before production deployment.
-- [ ] browser automation dependencies are updated regularly because web exploits evolve quickly.
+- [x] dependency vulnerability scanning runs in CI.
+- [x] newly introduced packages are reviewed for maintenance, license, and security posture.
+- [x] image vulnerability scanning is performed before production deployment.
+- [x] browser automation dependencies are updated regularly because web exploits evolve quickly.
 
 ---
 
@@ -215,16 +215,16 @@ Requirements are grouped by severity:
 
 ### Mandatory
 
-- [ ] No production secrets are committed to the repository.
-- [ ] `.env` files containing real secrets are excluded from Git and Docker build contexts.
-- [ ] threat-intelligence keys and infrastructure credentials have least privilege.
-- [ ] worker environments do not receive unnecessary secrets.
+- [x] No production secrets are committed to the repository.
+- [x] `.env` files containing real secrets are excluded from Git and Docker build contexts.
+- [x] threat-intelligence keys and infrastructure credentials have least privilege.
+- [x] worker environments do not receive unnecessary secrets.
 
 ### Important
 
 - [ ] secret rotation procedure exists.
 - [ ] development secrets differ from production secrets.
-- [ ] accidental secret exposure triggers revocation, not merely deletion from history.
+- [x] accidental secret exposure triggers revocation, not merely deletion from history.
 
 ---
 
@@ -232,10 +232,10 @@ Requirements are grouped by severity:
 
 ### Mandatory
 
-- [ ] Security-relevant worker failures are visible operationally.
+- [x] Security-relevant worker failures are visible operationally.
 - [ ] queue backlog and worker health are monitored.
 - [ ] policy-violation categories are measurable.
-- [ ] logs do not contain secrets or routine full scan payloads.
+- [x] logs do not contain secrets or routine full scan payloads.
 - [ ] artifact cleanup failures are visible.
 
 ### Important
@@ -251,15 +251,15 @@ Requirements are grouped by severity:
 
 ### Mandatory
 
-- [ ] API and UI avoid absolute safety claims.
-- [ ] failed/incomplete analysis maps to `unknown`, not low risk.
-- [ ] report explanations are tied to evidence indicators.
-- [ ] high-risk/suspicious external-open actions require explicit warning.
+- [x] API and UI avoid absolute safety claims.
+- [x] failed/incomplete analysis maps to `unknown`, not low risk.
+- [x] report explanations are tied to evidence indicators.
+- [x] high-risk/suspicious external-open actions require explicit warning.
 
 ### Important
 
-- [ ] report confidence is represented separately from risk where feasible.
-- [ ] technical details are available but not required for basic comprehension.
+- [x] report confidence is represented separately from risk where feasible.
+- [x] technical details are available but not required for basic comprehension.
 
 ---
 
@@ -268,15 +268,15 @@ Requirements are grouped by severity:
 Before exposing the service to real users:
 
 - [ ] All Mandatory items in this document are implemented or a documented exception exists.
-- [ ] SSRF regression suite passes.
-- [ ] artifact expiration has been tested.
-- [ ] worker isolation review is complete.
+- [x] SSRF regression suite passes.
+- [x] artifact expiration has been tested.
+- [x] worker isolation review is complete.
 - [ ] privacy checklist is complete.
-- [ ] logging review found no routine sensitive payload leakage.
+- [x] logging review found no routine sensitive payload leakage.
 - [ ] threat model has been updated for the actual implementation.
 - [ ] incident-response document has been reviewed.
-- [ ] abuse policy is enforceable through technical controls.
-- [ ] backend packaging and deployment build are reproducible.
+- [x] abuse policy is enforceable through technical controls.
+- [x] backend packaging and deployment build are reproducible.
 
 ---
 

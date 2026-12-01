@@ -37,6 +37,12 @@ jobs:
       - run: ruff check .
       - run: ruff format --check .
       - run: mypy .
+      - name: allow Chromium sandboxing (Ubuntu 23.10+ AppArmor restriction)
+        # GitHub-hosted Ubuntu runners restrict unprivileged user namespaces via
+        # AppArmor, which prevents Chromium's sandbox from starting. The runner
+        # is an ephemeral single-use VM, so relaxing it here is safe; production
+        # worker containers enforce their own seccomp profile instead.
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - name: install Chromium for browser integration tests
         run: python -m playwright install --with-deps chromium
       # Coverage threshold is enforced by tool.coverage.report fail_under in pyproject.toml
