@@ -37,6 +37,21 @@ String payloadTypeLabel(PayloadType type) => switch (type) {
   PayloadType.unknown => 'Unrecognized',
 };
 
+/// Verdict filter choices, including entries that no analysis has completed for.
+enum _VerdictChoice {
+  any(null, 'Any verdict'),
+  high(RiskLevel.high, 'High risk'),
+  suspicious(RiskLevel.suspicious, 'Suspicious'),
+  noMajorIndicators(RiskLevel.noMajorIndicators, 'No major warning signs'),
+  unknown(RiskLevel.unknown, 'Unknown'),
+  notAnalyzed(null, 'Not analyzed yet');
+
+  new(this.level, this.label);
+
+  final RiskLevel? level;
+  final String label;
+}
+
 String verdictLabel(RiskLevel level) => switch (level) {
   RiskLevel.high => 'High risk',
   RiskLevel.suspicious => 'Suspicious',
@@ -55,7 +70,7 @@ class HistoryScreen extends ConsumerStatefulWidget {
 class _HistoryScreenState extends ConsumerState<HistoryScreen> {
   final _search = TextEditingController();
   PayloadType? _type;
-  RiskLevel? _verdict;
+  _VerdictChoice _verdict = _VerdictChoice.any;
   DateRange _range = DateRange.any;
 
   @override
@@ -66,7 +81,11 @@ class _HistoryScreenState extends ConsumerState<HistoryScreen> {
 
   HistoryFilter get _filter => HistoryFilter(
     types: {?_type},
-    verdicts: {?_verdict},
+    verdicts: switch (_verdict.level) {
+      final level? => {level},
+      null => const <RiskLevel>{},
+    },
+    includeNullVerdict: _verdict == _VerdictChoice.notAnalyzed,
     since: _range.duration == null ? null : DateTime.now().toUtc().subtract(_range.duration!),
     search: _search.text,
   );
@@ -114,14 +133,11 @@ class _HistoryScreenState extends ConsumerState<HistoryScreen> {
                         ),
                         const SizedBox(width: 8),
                         Expanded(
-                          child: _Dropdown<RiskLevel?>(
+                          child: _Dropdown<_VerdictChoice>(
                             label: 'Verdict',
                             value: _verdict,
-                            items: {
-                              null: 'Any verdict',
-                              for (final level in RiskLevel.values) level: verdictLabel(level),
-                            },
-                            onChanged: (value) => setState(() => _verdict = value),
+                            items: {for (final choice in _VerdictChoice.values) choice: choice.label},
+                            onChanged: (value) => setState(() => _verdict = value ?? _VerdictChoice.any),
                           ),
                         ),
                       ],
@@ -157,7 +173,22 @@ class _HistoryScreenState extends ConsumerState<HistoryScreen> {
                     return const Center(child: CircularProgressIndicator());
                   }
                   if (entries.isEmpty) {
-                    return const Center(child: Text('No saved scans match.'));
+                    final filtering =
+                        _type != null ||
+                        _verdict != _VerdictChoice.any ||
+                        _range != DateRange.any ||
+                        _search.text.trim().isNotEmpty;
+                    return Center(
+                      child: Padding(
+                        padding: const EdgeInsets.all(24),
+                        child: Text(
+                          filtering
+                              ? 'No scans match these filters. Entries only have a verdict after a quick check or sandbox analysis completes.'
+                              : 'No saved scans yet.',
+                          textAlign: TextAlign.center,
+                        ),
+                      ),
+                    );
                   }
                   return ListView.separated(
                     padding: const EdgeInsets.all(16),
@@ -210,7 +241,15 @@ class _HistoryTile extends StatelessWidget {
     final verdict = entry.verdict;
     return Card(
       child: ListTile(
-        leading: Icon(Icons.qr_code_2, size: 32, color: theme.riskPalette.forLevel(verdict ?? RiskLevel.unknown)),
+        leading: Icon(
+          Icons.qr_code_2,
+          size: 32,
+          // No verdict yet is a dormant neutral glyph; an actual verdict (even
+          // "unknown") uses the risk palette so scanned-and-checked reads differently.
+          color: verdict == null
+              ? theme.colorScheme.outline.withValues(alpha: 0.45)
+              : theme.riskPalette.forLevel(verdict),
+        ),
         title: Text(
           entry.preview,
           maxLines: 2,

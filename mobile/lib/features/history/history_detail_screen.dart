@@ -6,7 +6,87 @@ import 'package:quisby_rhinestone/core/risk_level.dart';
 import 'package:quisby_rhinestone/data/providers.dart';
 import 'package:quisby_rhinestone/data/scan_repository.dart';
 import 'package:quisby_rhinestone/design/ornaments/ornaments.dart';
+import 'package:quisby_rhinestone/design/theme.dart';
 import 'package:quisby_rhinestone/features/history/history_screen.dart';
+import 'package:quisby_rhinestone/features/payload_result/payload.dart';
+import 'package:quisby_rhinestone/features/payload_result/url_facts.dart';
+import 'package:quisby_rhinestone/features/payload_result/url_heuristics.dart';
+
+TextStyle _sectionTitleStyle(ThemeData theme) => (theme.textTheme.titleMedium ?? const TextStyle()).copyWith(
+  color: theme.ornaments.gilt,
+  fontWeight: FontWeight.w700,
+);
+
+/// Facts extracted offline from the stored URL, or empty when it is not a link
+/// or the full payload was never kept.
+List<UrlFact> urlFactsFor(HistoryDetail detail) {
+  if (detail.entry.payloadType != PayloadType.url) {
+    return const [];
+  }
+  final raw = detail.payloadFull;
+  if (raw == null) {
+    return const [];
+  }
+  final uri = Uri.tryParse(raw.trim());
+  if (uri == null) {
+    return const [];
+  }
+  return UrlFacts.evaluate(uri, isIpLiteral: UrlHeuristics.isIpLiteral(uri.host));
+}
+
+/// A frame whose contents can be collapsed behind its gold section header.
+/// Starts collapsed when the content is long, expanded otherwise; the user can
+/// always toggle it either way.
+class CollapsibleFrame extends StatefulWidget {
+  const new({required this.title, required this.child, required this.initiallyExpanded, this.collapsedHint, super.key});
+
+  final String title;
+  final Widget child;
+  final bool initiallyExpanded;
+
+  /// Small text after the title while collapsed (for example "7 events").
+  final String? collapsedHint;
+
+  @override
+  State<CollapsibleFrame> createState() => _CollapsibleFrameState();
+}
+
+class _CollapsibleFrameState extends State<CollapsibleFrame> {
+  late bool _expanded = widget.initiallyExpanded;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return OrnateFrame(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          InkWell(
+            onTap: () => setState(() => _expanded = !_expanded),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    _expanded || widget.collapsedHint == null
+                        ? widget.title
+                        : '${widget.title} · ${widget.collapsedHint}',
+                    style: _sectionTitleStyle(theme),
+                  ),
+                ),
+                Icon(
+                  _expanded ? Icons.expand_less : Icons.expand_more,
+                  color: theme.ornaments.gilt,
+                  semanticLabel: _expanded ? 'Collapse' : 'Expand',
+                ),
+              ],
+            ),
+          ),
+          if (_expanded) ...[const SizedBox(height: 8), widget.child],
+        ],
+      ),
+    );
+  }
+}
 
 String stageLabel(ProcessStage stage) => switch (stage) {
   ProcessStage.detected => 'Code detected',
@@ -57,6 +137,8 @@ class HistoryDetailScreen extends ConsumerWidget {
             }
             final entry = detail.entry;
             final report = detail.reportCopy;
+            final facts = urlFactsFor(detail);
+            final findingsCount = detail.heuristics.length + facts.length;
             return ListView(
               padding: const EdgeInsets.all(16),
               children: [
@@ -77,17 +159,25 @@ class HistoryDetailScreen extends ConsumerWidget {
                     ),
                   ),
                 const SizedBox(height: 12),
-                OrnateFrame(
+                CollapsibleFrame(
+                  title: 'Content',
+                  initiallyExpanded: findingsCount <= 6,
+                  collapsedHint: findingsCount == 1 ? '1 finding' : '$findingsCount findings',
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text('Content', style: theme.textTheme.labelMedium),
                       SelectableText(entry.preview, style: theme.textTheme.bodyLarge),
                       if (entry.sensitive)
                         Text('Secrets such as Wi-Fi passwords are never stored.', style: theme.textTheme.bodySmall),
-                      for (final warning in detail.heuristics) ...[
-                        const SizedBox(height: 6),
-                        Text('• ${warning['message']}'),
+                      if (findingsCount > 0) ...[
+                        const SizedBox(height: 12),
+                        Text('Findings', style: _sectionTitleStyle(theme)),
+                        const SizedBox(height: 4),
+                        for (final warning in detail.heuristics) ...[
+                          const SizedBox(height: 4),
+                          Text('• ${warning['message']}'),
+                        ],
+                        for (final fact in facts) ...[const SizedBox(height: 4), Text('• ${fact.message}')],
                       ],
                     ],
                   ),
@@ -128,14 +218,17 @@ class HistoryDetailScreen extends ConsumerWidget {
                 ],
                 const SizedBox(height: 12),
                 const FiligreeDivider(),
-                OrnateFrame(
+                CollapsibleFrame(
+                  title: 'Timeline',
+                  initiallyExpanded: detail.events.length <= 5,
+                  collapsedHint: detail.events.length == 1 ? '1 event' : '${detail.events.length} events',
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text('Timeline', style: theme.textTheme.titleMedium),
                       for (final event in detail.events)
                         ListTile(
                           dense: true,
+                          contentPadding: EdgeInsets.zero,
                           leading: const Icon(Icons.radio_button_checked, size: 16),
                           title: Text(stageLabel(event.stage)),
                           subtitle: Text(format.format(event.occurredAt.toLocal())),

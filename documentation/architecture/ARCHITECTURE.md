@@ -88,6 +88,7 @@ The mobile client is responsible for:
 - Rendering reports and screenshots safely
 - Local-only scan history and report persistence using SQLite
 - A dedicated Data & Storage screen showing local usage and deletion controls
+- Android platform surfaces that launch the scanner: a home-screen widget (scan button) and a Quick Settings tile. Live camera preview inside a widget is architecturally impossible — RemoteViews are rendered by the launcher process and support only basic views — so both surfaces open the app instead
 
 The mobile client is not responsible for:
 

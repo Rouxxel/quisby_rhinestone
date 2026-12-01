@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="widget_title">Quisby-Rhinestone</string>
+    <string name="widget_subtitle">Scan QR codes without trusting them</string>
+    <string name="widget_scan_label">Scan a code</string>
+    <string name="widget_scan_description">QR scanner</string>
+    <string name="widget_emblem_description">Quisby-Rhinestone emblem</string>
+    <string name="tile_label">Scan QR</string>
+</resources>

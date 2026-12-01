@@ -1,0 +1,16 @@
+<!-- Monochrome QR glyph used for the Quick Settings tile and the home widget.
+     Tiles are tinted by the system, so this is pure white on transparent. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- top-left finder -->
+    <path android:fillColor="#FFFFFF" android:pathData="M2,2h6v6h-6z M3.5,3.5v3h3v-3z" android:fillType="evenOdd"/>
+    <!-- top-right finder -->
+    <path android:fillColor="#FFFFFF" android:pathData="M16,2h6v6h-6z M17.5,3.5v3h3v-3z" android:fillType="evenOdd"/>
+    <!-- bottom-left finder -->
+    <path android:fillColor="#FFFFFF" android:pathData="M2,16h6v6h-6z M3.5,17.5v3h3v-3z" android:fillType="evenOdd"/>
+    <!-- data modules -->
+    <path android:fillColor="#FFFFFF" android:pathData="M10,2h2v2h-2z M13,2h2v2h-2z M10,5h2v2h-2z M2,10h2v2h-2z M5,10h2v2h-2z M8,10h2v2h-2z M11,10h2v2h-2z M14,10h2v2h-2z M17,10h2v2h-2z M20,10h2v2h-2z M10,8h2v2h-2z M13,8h2v2h-2z M10,13h2v2h-2z M13,13h2v2h-2z M16,13h2v2h-2z M19,13h2v2h-2z M13,16h2v2h-2z M16,16h2v2h-2z M10,16h2v2h-2z M10,19h2v2h-2z M13,19h2v2h-2z M16,19h2v2h-2z M19,19h2v2h-2z M19,16h2v2h-2z"/>
+</vector>

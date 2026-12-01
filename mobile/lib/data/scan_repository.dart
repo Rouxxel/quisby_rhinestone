@@ -97,10 +97,20 @@ class HistoryDetail {
 
 /// Filters for the history list: payload types, verdicts, earliest date, and search text.
 class HistoryFilter {
-  const new({this.types = const {}, this.verdicts = const {}, this.since, this.search});
+  const new({
+    this.types = const {},
+    this.verdicts = const {},
+    this.includeNullVerdict = false,
+    this.since,
+    this.search,
+  });
 
   final Set<PayloadType> types;
   final Set<RiskLevel> verdicts;
+
+  /// Include entries that have no verdict yet (never analyzed). SQL NULL never
+  /// matches an IN clause, so without this those rows are invisible to verdict filters.
+  final bool includeNullVerdict;
   final DateTime? since;
   final String? search;
 }
@@ -315,9 +325,14 @@ class ScanRepository {
       where.add('e.payload_type IN (${List.filled(filter.types.length, '?').join(', ')})');
       args.addAll(filter.types.map((type) => type.name));
     }
-    if (filter.verdicts.isNotEmpty) {
+    if (filter.verdicts.isNotEmpty && filter.includeNullVerdict) {
+      where.add('(e.verdict IN (${List.filled(filter.verdicts.length, '?').join(', ')}) OR e.verdict IS NULL)');
+      args.addAll(filter.verdicts.map((verdict) => verdict.apiValue));
+    } else if (filter.verdicts.isNotEmpty) {
       where.add('e.verdict IN (${List.filled(filter.verdicts.length, '?').join(', ')})');
       args.addAll(filter.verdicts.map((verdict) => verdict.apiValue));
+    } else if (filter.includeNullVerdict) {
+      where.add('e.verdict IS NULL');
     }
     if (filter.since != null) {
       where.add('e.scanned_at >= ?');

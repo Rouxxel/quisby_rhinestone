@@ -90,7 +90,79 @@ void main() {
 
     testWidgets('empty history explains itself', (tester) async {
       await open(tester, AppRoutes.history);
-      expect(find.text('No saved scans match.'), findsOneWidget);
+      expect(find.text('No saved scans yet.'), findsOneWidget);
+    });
+
+    testWidgets('verdict filter includes a not-analyzed choice and glyph colors distinguish verdict state', (
+      tester,
+    ) async {
+      await tester.runAsync(() async {
+        final checked = await t.repository.saveScan(t.scan('https://checked.test/'));
+        await t.repository.saveReportCopy(checked, report); // verdict: high
+        await t.repository.saveScan(t.scan('https://unchecked.test/'));
+      });
+      await open(tester, AppRoutes.history);
+      await settle(tester);
+      expect(find.text('https://checked.test/'), findsOneWidget);
+      expect(find.text('https://unchecked.test/'), findsOneWidget);
+
+      // Glyph colors: checked entries use the risk palette, unchecked are dimmed outline
+      final icons = tester.widgetList<Icon>(find.byIcon(Icons.qr_code_2)).toList();
+      expect(icons.length, 2);
+      final colors = icons.map((icon) => icon.color).toSet();
+      expect(colors.length, 2, reason: 'checked and unchecked glyphs must differ');
+
+      // Filtering by High risk keeps only the checked entry
+      await tester.tap(find.text('Any verdict'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('High risk').last);
+      await settle(tester);
+      expect(find.text('https://checked.test/'), findsOneWidget);
+      expect(find.text('https://unchecked.test/'), findsNothing);
+
+      // Not analyzed yet keeps only the unchecked (NULL verdict) entry
+      await tester.tap(find.text('High risk').first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Not analyzed yet').last);
+      await settle(tester);
+      expect(find.text('https://checked.test/'), findsNothing);
+      expect(find.text('https://unchecked.test/'), findsOneWidget);
+
+      // Unknown verdict on an empty match explains the filters honestly
+      await tester.tap(find.text('Not analyzed yet').first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Unknown').last);
+      await settle(tester);
+      expect(find.textContaining('No scans match these filters'), findsOneWidget);
+    });
+
+    testWidgets('detail shows gold section titles, url findings, and collapsible sections', (tester) async {
+      late String id;
+      await tester.runAsync(() async {
+        id = await t.repository.saveScan(
+          t.scan('http://bw-winelist-website-prod.s3-website-us-west-2.amazonaws.com/winelist-demo/'),
+        );
+      });
+      await open(tester, '/history/$id');
+      await settle(tester);
+
+      // Section titles in gold
+      expect(find.text('Content'), findsOneWidget);
+      expect(find.text('Findings'), findsOneWidget);
+      expect(find.text('Timeline'), findsOneWidget);
+
+      // The heuristic warning and the extracted url facts are both listed
+      expect(find.textContaining('not encrypted'), findsOneWidget);
+      expect(find.textContaining('Amazon AWS hosting in Oregon, USA'), findsOneWidget);
+
+      // Collapsing Content hides the findings; expanding brings them back
+      await tester.tap(find.text('Content'));
+      await tester.pumpAndSettle();
+      expect(find.text('Findings'), findsNothing);
+      expect(find.text('Content · 2 findings'), findsOneWidget);
+      await tester.tap(find.text('Content · 2 findings'));
+      await tester.pumpAndSettle();
+      expect(find.text('Findings'), findsOneWidget);
     });
 
     testWidgets('detail shows payload, timeline, and a clearly historical report copy; delete asks first', (
@@ -123,6 +195,10 @@ void main() {
       await tester.tap(find.widgetWithText(FilledButton, 'Delete'));
       await settle(tester);
       expect(await tester.runAsync(() => t.repository.count()), 0);
+      // The delete continuation (revision bump) may still be in flight after the SQL
+      // commits; let it finish before unmounting, or it uses a disposed provider.
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 300)));
+      await tester.pump();
       // Files still open on screen are removed by orphan cleanup
       await tester.pumpWidget(const SizedBox());
       await tester.runAsync(t.storage.cleanOrphans);

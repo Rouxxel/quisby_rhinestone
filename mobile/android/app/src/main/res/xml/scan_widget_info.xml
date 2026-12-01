@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 4x4 cells: (70 x cells) - 30dp per dimension, resizable both ways -->
+<appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
+    android:minWidth="250dp"
+    android:minHeight="250dp"
+    android:targetCellWidth="4"
+    android:targetCellHeight="4"
+    android:resizeMode="horizontal|vertical"
+    android:initialLayout="@layout/scan_widget"
+    android:previewImage="@mipmap/ic_launcher"
+    android:updatePeriodMillis="0"
+    android:widgetCategory="home_screen" />

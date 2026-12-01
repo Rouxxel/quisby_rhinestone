@@ -240,6 +240,25 @@ void main() {
       expect((await t.repository.list(filter: const HistoryFilter(search: '_today'))).length, 1);
       expect(await t.repository.list(filter: const HistoryFilter(search: 'nothing-matches')), isEmpty);
     });
+
+    test('null-verdict filtering: IS NULL alone, combined, and exclusion by IN', () async {
+      await seed();
+      // seed(): only '100% off_today' has a verdict (suspicious); the other 6 have NULL
+      expect((await t.repository.list(filter: const HistoryFilter(includeNullVerdict: true))).length, 6);
+      expect(
+        (await t.repository.list(
+          filter: const HistoryFilter(verdicts: {RiskLevel.suspicious}, includeNullVerdict: true),
+        )).length,
+        7,
+      );
+      expect(
+        (await t.repository.list(filter: const HistoryFilter(verdicts: {RiskLevel.high}, includeNullVerdict: true)))
+            .length,
+        6,
+      );
+      // without the flag, IN never matches NULL rows
+      expect(await t.repository.list(filter: const HistoryFilter(verdicts: {RiskLevel.high})), isEmpty);
+    });
   });
 
   group('deleting one entry', () {

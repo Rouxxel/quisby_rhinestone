@@ -1,0 +1,65 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Home screen widget. RemoteViews only supports these basic views; nothing
+     custom-rendered (and no camera surface) can ever appear here. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widget_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="vertical"
+    android:gravity="center"
+    android:padding="20dp"
+    android:background="@drawable/widget_background">
+
+    <ImageView
+        android:layout_width="64dp"
+        android:layout_height="64dp"
+        android:src="@mipmap/ic_launcher"
+        android:contentDescription="@string/widget_emblem_description" />
+
+    <TextView
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="10dp"
+        android:text="@string/widget_title"
+        android:textColor="#FBF7EE"
+        android:textSize="16sp"
+        android:fontFamily="serif"
+        android:textStyle="bold" />
+
+    <TextView
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="2dp"
+        android:text="@string/widget_subtitle"
+        android:textColor="#C9C2D3"
+        android:textSize="12sp"
+        android:fontFamily="serif"
+        android:gravity="center" />
+
+    <LinearLayout
+        android:id="@+id/widget_scan_button"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="16dp"
+        android:orientation="horizontal"
+        android:gravity="center"
+        android:padding="12dp"
+        android:background="@drawable/widget_button_background">
+
+        <ImageView
+            android:layout_width="22dp"
+            android:layout_height="22dp"
+            android:src="@drawable/ic_qr_glyph"
+            android:contentDescription="@string/widget_scan_description" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="8dp"
+            android:text="@string/widget_scan_label"
+            android:textColor="#2B110B"
+            android:textSize="15sp"
+            android:fontFamily="serif"
+            android:textStyle="bold" />
+    </LinearLayout>
+</LinearLayout>
