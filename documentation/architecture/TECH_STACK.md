@@ -837,23 +837,35 @@ This stack is intentionally modest. It provides a credible path to the desired p
 > (`mobile/pubspec.lock`, backend `pyproject.toml` exact pins) are authoritative; this table
 > is a convenience snapshot.
 
-### Mobile (Dart/Flutter, from pubspec.lock)
+### Mobile (Dart/Flutter, direct dependencies from pubspec.yaml, resolved versions from pubspec.lock)
 
-| `mobile_scanner` | 7.5.0 |
-| `flutter_riverpod` | 3.5.0 |
-| `drift` | ? |
-| `drift_flutter` | ? |
-| `sqlite3_flutter_libs` | ? |
-| `go_router` | 18.1.4 |
-| `dio` | ? |
-| `share_plus` | 13.3.1 |
-| `shared_preferences` | 2.5.6 |
+| `app_settings` | 9.1.0 |
 | `archive` | 4.7.1 |
 | `crypto` | 3.0.8 |
-| `path_provider` | 2.1.6 |
+| `flutter_native_splash` | 2.4.8 |
+| `flutter_riverpod` | 3.5.0 |
+| `go_router` | 18.1.4 |
+| `http` | 1.6.0 |
+| `image_picker` | 1.2.4 |
+| `intl` | 0.20.3 |
+| `material_ui` | 1.11.1 |
+| `mobile_scanner` | 7.5.0 |
+| `mocktail` | 1.0.5 |
 | `path` | 1.9.1 |
-| `flutter_localizations` | 0.0.0 |
-| `qr_flutter` | ? |
+| `path_provider` | 2.1.6 |
+| `sdk` | ? |
+| `share_plus` | 13.3.1 |
+| `shared_preferences` | 2.5.6 |
+| `shared_preferences_platform_interface` | 2.4.2 |
+| `sqflite` | 2.4.6 |
+| `sqflite_common_ffi` | 2.4.7 |
+| `url_launcher` | 6.3.3 |
+| `uuid` | 4.6.0 |
+| `very_good_analysis` | 11.0.0 |
+| `sqflite_common_ffi` (dev) | 2.4.7 |
+| `very_good_analysis` (dev) | 11.0.0 |
+
+Local persistence uses **sqflite** (the platform SQLite plugin); drift was evaluated and not adopted - see the selection rationale above. `sqlite3` appears only as a transitive dev dependency of `sqflite_common_ffi` (test harness).
 
 ### Backend (Python, from pyproject.toml pins)
 

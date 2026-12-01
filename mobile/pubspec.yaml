@@ -40,6 +40,20 @@ dev_dependencies:
   sqflite_common_ffi: ^2.4.7
   very_good_analysis: ^11.0.0
 
+# sqlite3 is a transitive DEV-only dependency (via sqflite_common_ffi, used in tests on the
+# host). Its build hook downloads precompiled native binaries per target platform, which is
+# both unnecessary on mobile (the app uses sqflite's own plugin, never dart:ffi sqlite) and
+# flaky in CI (GitHub's release CDN expires signed URLs quickly: nonstandard "618 jwt:expired"
+# failures). "system" means no binary is downloaded or bundled for those targets; the hook
+# still provides desktop binaries for `flutter test` on the host.
+hooks:
+  user_defines:
+    sqlite3:
+      source:
+        android: system
+        ios: system
+        default: sqlite3
+
 flutter:
   uses-material-design: true
 
