@@ -17,6 +17,8 @@ enum ProcessStage {
   heuristics,
   remoteRequested,
   remoteCompleted,
+  quickCheckRequested,
+  quickCheckCompleted,
   reportSaved,
   exportCreated,
 }

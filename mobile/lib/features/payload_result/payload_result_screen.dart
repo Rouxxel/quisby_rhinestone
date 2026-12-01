@@ -11,6 +11,8 @@ import 'package:quisby_rhinestone/features/payload_result/confirm_action_dialog.
 import 'package:quisby_rhinestone/features/payload_result/payload.dart';
 import 'package:quisby_rhinestone/features/payload_result/redaction.dart';
 import 'package:quisby_rhinestone/features/payload_result/url_heuristics.dart';
+import 'package:quisby_rhinestone/features/quick_check/quick_check_controller.dart';
+import 'package:quisby_rhinestone/features/quick_check/quick_check_report_screen.dart';
 import 'package:quisby_rhinestone/features/scanner/scan_result.dart';
 
 /// Type-specific view of a decoded QR payload. Nothing happens automatically:
@@ -222,8 +224,10 @@ class _PayloadResultScreenState extends ConsumerState<PayloadResultScreen> {
       _ => null,
     };
     return [
-      if (_payload case final UrlPayload url)
-        GiltButton(label: 'Analyze in sandbox', icon: Icons.travel_explore, onPressed: () => _analyze(url)),
+      if (_payload case final UrlPayload url) ...[
+        GiltButton(label: 'Quick check', icon: Icons.bolt, onPressed: () => _quickCheck(url)),
+        EngravedButton(label: 'Analyze in sandbox', icon: Icons.travel_explore, onPressed: () => _analyze(url)),
+      ],
       if (open != null && open.$2 != null)
         GiltButton(
           label: open.$1,
@@ -251,6 +255,17 @@ class _PayloadResultScreenState extends ConsumerState<PayloadResultScreen> {
       return;
     }
     await ref.read(externalLauncherProvider).open(uri);
+  }
+
+  /// The quick check is always user-initiated and preceded by its disclosure.
+  Future<void> _quickCheck(UrlPayload url) async {
+    if (!await ensureQuickCheckDisclosure(context, ref) || !mounted) {
+      return;
+    }
+    await context.push(
+      AppRoutes.quickCheck,
+      extra: QuickCheckRequest(url: url.raw.trim(), scanEntryId: widget.result.entryId),
+    );
   }
 
   /// Remote analysis is always user-initiated and preceded by the disclosure.

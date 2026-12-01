@@ -403,3 +403,20 @@ flowchart TD
     REDIS -->|polled by user| APP[Report rendered - copy stored locally if user keeps it]
     WORKER -.->|artifacts destroyed with container| GONE[No server persistence beyond TTL]
 ```
+
+
+## 14. What leaves the device in each analysis tier
+
+**On-device static quick-check (tier 1):**
+
+- The destination website is contacted **directly from the device**, so it sees the user's IP address and
+  a generic client user-agent — unlike the sandbox tier, where it sees the analysis service. This is
+  disclosed in the consent dialog before the first quick-check.
+- Only the URL's own document is fetched. No subresources, no cookies are sent, no JavaScript executes,
+  nothing is rendered. Nothing about the user (scan history, device identifiers, other scans) is included.
+- Threat-intelligence lookups, when the user configures their own abuse.ch key, send only hostnames —
+  never full URLs — mirroring the backend's minimization. The key itself is stored exclusively on the
+  device and is transmitted only to abuse.ch.
+- Quick-check reports are stored only in the local archive, exactly like sandbox report copies.
+
+**Remote sandbox analysis (tier 2):** unchanged — see sections 5-8.

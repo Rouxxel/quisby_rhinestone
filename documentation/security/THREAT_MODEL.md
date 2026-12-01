@@ -604,3 +604,21 @@ flowchart TD
 
 *Boundary verification evidence: [VERIFICATION-2026-12-01](VERIFICATION-2026-12-01.md) -
 SSRF blocked at both application and egress layers, Redis unexposed, zero URL leakage in logs.*
+
+
+## Residual risk: non-browser evasion in the static tier
+
+The on-device quick-check (ADR-0011) fetches pages with a plain HTTP client. Sophisticated phishing
+infrastructure fingerprints clients and serves benign-looking content to non-browser visitors while
+serving the attack to real browsers. A clean quick-check is therefore strictly weaker evidence than a
+clean sandbox report. Mitigations are honesty rather than detection: confidence is structurally capped at
+medium, a clean result with low confidence degrades to `unknown` rather than `no_major_indicators`, the
+report banner states the limitation on every quick-check, and the escalation path to the sandbox tier is
+offered on the same screen.
+
+A second accepted difference: because the connection originates from the device, a malicious destination
+learns the user's IP address and rough location. This is disclosed before first use and is the reason the
+feature is opt-in rather than automatic. The SSRF destination policy (ported to Dart with a parity test
+corpus) prevents the quick-check itself from becoming a probe of the user's local network: private,
+loopback, link-local, and metadata destinations are refused before connecting, after DNS resolution, at
+every redirect hop.

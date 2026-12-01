@@ -2,6 +2,7 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:quisby_rhinestone/app/router.dart';
 import 'package:quisby_rhinestone/design/ornaments/ornaments.dart';
+import 'package:quisby_rhinestone/features/settings/threat_intel_key_tile.dart';
 
 /// Privacy, retention, and app preferences.
 class SettingsScreen extends StatelessWidget {
@@ -34,6 +35,7 @@ class SettingsScreen extends StatelessWidget {
               onTap: () => context.push(AppRoutes.export),
             ),
           ),
+          const ThreatIntelKeyTile(),
           const SizedBox(height: 24),
           Center(
             child: Column(

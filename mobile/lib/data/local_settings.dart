@@ -21,6 +21,8 @@ class LocalSettings {
     this.artifactCapMb = 50,
     this.fullFrameSnapshots = false,
     this.remoteDisclosureAccepted = false,
+    this.quickCheckDisclosureAccepted = false,
+    this.urlhausAuthKey = '',
   });
 
   /// `false` means session-only mode: nothing is written to the archive.
@@ -34,6 +36,13 @@ class LocalSettings {
   /// The user has read what remote analysis sends (shown before the first submission).
   final bool remoteDisclosureAccepted;
 
+  /// The user has read what the on-device quick check exposes (shown before the first check).
+  final bool quickCheckDisclosureAccepted;
+
+  /// The user's own abuse.ch URLhaus key, stored only on this device.
+  /// Empty means threat-intelligence lookups are skipped (and confidence degrades honestly).
+  final String urlhausAuthKey;
+
   static const artifactCapChoices = [10, 25, 50, 100, 250];
 
   int get artifactCapBytes => artifactCapMb * 1024 * 1024;
@@ -44,12 +53,16 @@ class LocalSettings {
     int? artifactCapMb,
     bool? fullFrameSnapshots,
     bool? remoteDisclosureAccepted,
+    bool? quickCheckDisclosureAccepted,
+    String? urlhausAuthKey,
   }) => LocalSettings(
     persistenceEnabled: persistenceEnabled ?? this.persistenceEnabled,
     retention: retention ?? this.retention,
     artifactCapMb: artifactCapMb ?? this.artifactCapMb,
     fullFrameSnapshots: fullFrameSnapshots ?? this.fullFrameSnapshots,
     remoteDisclosureAccepted: remoteDisclosureAccepted ?? this.remoteDisclosureAccepted,
+    quickCheckDisclosureAccepted: quickCheckDisclosureAccepted ?? this.quickCheckDisclosureAccepted,
+    urlhausAuthKey: urlhausAuthKey ?? this.urlhausAuthKey,
   );
 }
 
@@ -64,7 +77,9 @@ class LocalSettingsStore {
   static const _cap = 'artifact_cap_mb';
   static const _fullFrame = 'full_frame_snapshots';
   static const _disclosure = 'remote_disclosure_accepted';
-  static const Set<String> keys = {_persistence, _retention, _cap, _fullFrame, _disclosure};
+  static const _qcDisclosure = 'quick_check_disclosure_accepted';
+  static const _urlhausKey = 'urlhaus_auth_key';
+  static const Set<String> keys = {_persistence, _retention, _cap, _fullFrame, _disclosure, _qcDisclosure, _urlhausKey};
 
   Future<LocalSettings> load() async {
     const defaults = LocalSettings();
@@ -76,6 +91,8 @@ class LocalSettingsStore {
       artifactCapMb: LocalSettings.artifactCapChoices.contains(cap) ? cap! : defaults.artifactCapMb,
       fullFrameSnapshots: await _prefs.getBool(_fullFrame) ?? defaults.fullFrameSnapshots,
       remoteDisclosureAccepted: await _prefs.getBool(_disclosure) ?? defaults.remoteDisclosureAccepted,
+      quickCheckDisclosureAccepted: await _prefs.getBool(_qcDisclosure) ?? defaults.quickCheckDisclosureAccepted,
+      urlhausAuthKey: await _prefs.getString(_urlhausKey) ?? defaults.urlhausAuthKey,
     );
   }
 
@@ -85,6 +102,8 @@ class LocalSettingsStore {
     await _prefs.setInt(_cap, settings.artifactCapMb);
     await _prefs.setBool(_fullFrame, settings.fullFrameSnapshots);
     await _prefs.setBool(_disclosure, settings.remoteDisclosureAccepted);
+    await _prefs.setBool(_qcDisclosure, settings.quickCheckDisclosureAccepted);
+    await _prefs.setString(_urlhausKey, settings.urlhausAuthKey);
   }
 
   /// Restores every preference to its default (scan data is untouched).

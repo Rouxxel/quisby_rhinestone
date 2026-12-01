@@ -15,6 +15,8 @@ String stageLabel(ProcessStage stage) => switch (stage) {
   ProcessStage.heuristics => 'Offline checks run',
   ProcessStage.remoteRequested => 'Remote analysis requested',
   ProcessStage.remoteCompleted => 'Remote analysis finished',
+  ProcessStage.quickCheckRequested => 'Quick check requested',
+  ProcessStage.quickCheckCompleted => 'Quick check finished',
   ProcessStage.reportSaved => 'Report copy saved',
   ProcessStage.exportCreated => 'Included in an export',
 };
@@ -104,6 +106,13 @@ class HistoryDetailScreen extends ConsumerWidget {
                           key: const Key('historical-report-label'),
                           style: theme.textTheme.bodySmall,
                         ),
+                        if (report.report['staticInspection'] == true) ...[
+                          const SizedBox(height: 8),
+                          const Text(
+                            'Static inspection — no JavaScript was run. Weaker evidence than a sandbox analysis.',
+                            key: Key('static-inspection-label'),
+                          ),
+                        ],
                         if (report.report['summary'] != null) ...[
                           const SizedBox(height: 8),
                           Text(report.report['summary']! as String),

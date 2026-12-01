@@ -1011,3 +1011,27 @@ Both sides are already structured for the addition:
 
 Message shapes, authentication/rate-limit considerations, and reconnection behavior are
 specified in [API_SPEC — Future WebSocket transport](API_SPEC.md).
+
+
+## 19. Two-tier analysis architecture (implemented)
+
+Since [ADR-0011](decisions/ADR-0011-two-tier-analysis-on-device-quick-check.md), analysis has
+two tiers that share one evidence model:
+
+**Tier 1 — on-device static quick-check** (`mobile/lib/features/quick_check/`). A plain HTTP client follows
+the redirect chain and captures what a non-executing inspection can see: redirect behavior, TLS certificate
+evidence, response headers, cookies, and the raw HTML document, which is inspected textually — never parsed
+into a live DOM, never rendered, never executed, and no subresource is ever fetched. The SSRF destination
+policy is a line-for-line Dart port of the backend's `url_policy.py` and is enforced before every
+connection including every redirect hop; parity is enforced by mirroring the backend test corpus in
+`test/features/quick_check/url_policy_test.dart`. Threat-intelligence lookups reuse the backend's privacy
+shape: only hostnames leave the device, exact-link matching is local.
+
+**Tier 2 — remote sandbox analysis.** Unchanged: full behavioral evidence and a screenshot.
+
+Both tiers produce reports in the same JSON shape (the quick-check adds `tier: static_quick_check` and
+`staticInspection: true`), so verdict caching, history, timelines, and export treat them uniformly. Risk
+scoring is the same deterministic algorithm ported to Dart, with one structural difference: confidence can
+never exceed medium in the static tier, because there is no screenshot and no behavioral evidence, and
+pages can serve benign content to non-browser clients. The UI labels every quick-check report with this
+limitation.
