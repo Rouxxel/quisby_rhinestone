@@ -239,38 +239,67 @@ class _HistoryTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final verdict = entry.verdict;
+    // Custom layout rather than ListTile: a wide verdict chip in `trailing`
+    // squeezed the text column into a vertical strip, so the verdict lives at
+    // the bottom of the card where its width does not matter.
     return Card(
-      child: ListTile(
-        leading: Icon(
-          Icons.qr_code_2,
-          size: 32,
-          // No verdict yet is a dormant neutral glyph; an actual verdict (even
-          // "unknown") uses the risk palette so scanned-and-checked reads differently.
-          color: verdict == null
-              ? theme.colorScheme.outline.withValues(alpha: 0.45)
-              : theme.riskPalette.forLevel(verdict),
-        ),
-        title: Text(
-          entry.preview,
-          maxLines: 2,
-          overflow: TextOverflow.ellipsis,
-          style: theme.textTheme.titleSmall?.copyWith(
-            color: theme.colorScheme.primary,
-            fontWeight: FontWeight.w700,
-            letterSpacing: 0.2,
+      child: InkWell(
+        onTap: () => context.push('/history/${entry.id}'),
+        child: Padding(
+          padding: const EdgeInsets.all(12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Icon(
+                    Icons.qr_code_2,
+                    size: 32,
+                    // No verdict yet is a dormant neutral glyph; an actual verdict (even
+                    // "unknown") uses the risk palette so scanned-and-checked reads differently.
+                    color: verdict == null
+                        ? theme.colorScheme.outline.withValues(alpha: 0.45)
+                        : theme.riskPalette.forLevel(verdict),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          entry.preview,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.titleSmall?.copyWith(
+                            color: theme.colorScheme.primary,
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: 0.2,
+                          ),
+                        ),
+                        Text(
+                          '${payloadTypeLabel(entry.payloadType)} · '
+                          '${DateFormat.yMMMd().add_Hm().format(entry.scannedAt.toLocal())}',
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+              if (verdict != null) ...[
+                const SizedBox(height: 8),
+                Align(
+                  alignment: Alignment.centerRight,
+                  child: Chip(
+                    label: Text(verdictLabel(verdict)),
+                    labelStyle: TextStyle(color: theme.riskPalette.onRisk),
+                    backgroundColor: theme.riskPalette.forLevel(verdict),
+                    visualDensity: VisualDensity.compact,
+                  ),
+                ),
+              ],
+            ],
           ),
         ),
-        subtitle: Text(
-          '${payloadTypeLabel(entry.payloadType)} · ${DateFormat.yMMMd().add_Hm().format(entry.scannedAt.toLocal())}',
-        ),
-        trailing: verdict == null
-            ? null
-            : Chip(
-                label: Text(verdictLabel(verdict)),
-                labelStyle: TextStyle(color: theme.riskPalette.onRisk),
-                backgroundColor: theme.riskPalette.forLevel(verdict),
-              ),
-        onTap: () => context.push('/history/${entry.id}'),
       ),
     );
   }

@@ -41,6 +41,7 @@ class _ScannerScreenState extends ConsumerState<ScannerScreen> {
   var _handling = false;
   var _flash = false;
   var _manualMode = false;
+  var _zoomOnRight = true;
   BarcodeCapture? _latestCapture;
 
   @override
@@ -171,18 +172,15 @@ class _ScannerScreenState extends ConsumerState<ScannerScreen> {
                 child: const ColoredBox(color: Color(0xFFC9A14A)),
               ),
             ),
+            // Flush against a screen edge, inside the strip the scan window
+            // leaves free beside it — never over the guide overlay. The user
+            // picks which edge; right-handed is the default.
             Align(
-              alignment: Alignment.centerRight,
-              child: Padding(
-                padding: const EdgeInsets.only(right: 8),
-                child: _ZoomRail(controller: _controller),
-              ),
-            ),
-            Align(
-              alignment: Alignment.centerLeft,
-              child: Padding(
-                padding: const EdgeInsets.only(left: 8),
-                child: _ModeRail(manualMode: _manualMode, onChanged: (manual) => setState(() => _manualMode = manual)),
+              alignment: _zoomOnRight ? Alignment.centerRight : Alignment.centerLeft,
+              child: _ZoomRail(
+                controller: _controller,
+                onRight: _zoomOnRight,
+                onFlipSide: () => setState(() => _zoomOnRight = !_zoomOnRight),
               ),
             ),
             if (_manualMode)
@@ -202,6 +200,24 @@ class _ScannerScreenState extends ConsumerState<ScannerScreen> {
                   children: [
                     const Expanded(
                       child: Text('Point the camera at a QR code. Nothing opens without your permission.'),
+                    ),
+                    Tooltip(
+                      message: _manualMode
+                          ? 'Manual capture: tap the shutter to scan'
+                          : 'Automatic capture: codes scan as they appear',
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          SizedBox(
+                            height: 32,
+                            child: Switch(
+                              value: !_manualMode,
+                              onChanged: (automatic) => setState(() => _manualMode = !automatic),
+                            ),
+                          ),
+                          Text(_manualMode ? 'Manual' : 'Auto', style: Theme.of(context).textTheme.labelSmall),
+                        ],
+                      ),
                     ),
                     ValueListenableBuilder(
                       valueListenable: _controller,
@@ -291,59 +307,69 @@ class _CameraProblem extends StatelessWidget {
 /// reflects the camera's actual zoom — including autoZoom adjustments — and
 /// dragging it takes manual control.
 class _ZoomRail extends StatelessWidget {
-  const new({required this.controller});
+  const new({required this.controller, required this.onRight, required this.onFlipSide});
 
   final MobileScannerController controller;
+  final bool onRight;
+  final VoidCallback onFlipSide;
 
   @override
   Widget build(BuildContext context) {
     final ornaments = Theme.of(context).ornaments;
-    return WoodPanel(
+    final side = BorderSide(color: ornaments.gilt, width: 1.4);
+    // Slim enough to sit in the narrow strip between the scan window and the
+    // screen edge, flush against it like a pull tab, on whichever side the
+    // user prefers.
+    return Container(
+      decoration: BoxDecoration(
+        color: ornaments.woodDark.withValues(alpha: 0.82),
+        borderRadius: BorderRadius.horizontal(
+          left: onRight ? const Radius.circular(10) : Radius.zero,
+          right: onRight ? Radius.zero : const Radius.circular(10),
+        ),
+        border: Border(
+          left: onRight ? side : BorderSide.none,
+          right: onRight ? BorderSide.none : side,
+          top: side,
+          bottom: side,
+        ),
+      ),
+      padding: const EdgeInsets.symmetric(vertical: 8),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(Icons.add, size: 18, color: ornaments.gilt),
+          Icon(Icons.add, size: 16, color: ornaments.gilt),
           RotatedBox(
             quarterTurns: 3,
             child: SizedBox(
-              width: 140,
+              width: 130,
+              height: 32,
               child: ValueListenableBuilder(
                 valueListenable: controller,
-                builder: (context, state, _) =>
-                    Slider(value: state.zoomScale.clamp(0.0, 1.0), onChanged: controller.setZoomScale),
+                builder: (context, state, _) => SliderTheme(
+                  data: SliderTheme.of(context).copyWith(
+                    trackHeight: 2,
+                    thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 7),
+                    overlayShape: const RoundSliderOverlayShape(overlayRadius: 14),
+                  ),
+                  child: Slider(value: state.zoomScale.clamp(0.0, 1.0), onChanged: controller.setZoomScale),
+                ),
               ),
             ),
           ),
-          Icon(Icons.remove, size: 18, color: ornaments.gilt),
-        ],
-      ),
-    );
-  }
-}
-
-/// Automatic/manual capture toggle on the left edge of the viewfinder.
-/// Automatic detects continuously; manual reveals the shutter button instead.
-class _ModeRail extends StatelessWidget {
-  const new({required this.manualMode, required this.onChanged});
-
-  final bool manualMode;
-  final ValueChanged<bool> onChanged;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return WoodPanel(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(Icons.qr_code_scanner, size: 18, color: theme.ornaments.gilt),
+          Icon(Icons.remove, size: 16, color: ornaments.gilt),
+          const SizedBox(height: 4),
           Tooltip(
-            message: manualMode
-                ? 'Manual capture: tap the shutter to scan'
-                : 'Automatic capture: codes scan as they appear',
-            child: Switch(value: !manualMode, onChanged: (automatic) => onChanged(!automatic)),
+            message: 'Move the zoom control to the other side',
+            child: InkWell(
+              onTap: onFlipSide,
+              customBorder: const CircleBorder(),
+              child: Padding(
+                padding: const EdgeInsets.all(6),
+                child: Icon(Icons.swap_horiz, size: 16, color: ornaments.gilt),
+              ),
+            ),
           ),
-          Text(manualMode ? 'Manual' : 'Auto', style: theme.textTheme.labelSmall),
         ],
       ),
     );
