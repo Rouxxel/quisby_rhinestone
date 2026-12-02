@@ -26,11 +26,20 @@ import statistics
 import time
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import TypedDict
 
 import httpx
 
 TARGET_URL = "https://example.com"
 REPORT_PATH = Path(__file__).parent / "load_test_report.json"
+
+
+class WaitResult(TypedDict):
+    """Terminal-state timing for one analysis."""
+
+    id: str
+    status: str
+    latency: float
 
 
 async def submit(client: httpx.AsyncClient) -> tuple[int, str | None]:
@@ -44,7 +53,7 @@ async def submit(client: httpx.AsyncClient) -> tuple[int, str | None]:
         return 0, None
 
 
-async def wait_terminal(client: httpx.AsyncClient, analysis_id: str, deadline_seconds: float = 600) -> dict:
+async def wait_terminal(client: httpx.AsyncClient, analysis_id: str, deadline_seconds: float = 600) -> WaitResult:
     """Poll until the analysis reaches a terminal state; return timing details."""
     start = time.monotonic()
     while time.monotonic() - start < deadline_seconds:
@@ -81,7 +90,7 @@ async def main() -> None:
     parser.add_argument("--rate-per-minute", type=float, default=9.0)
     args = parser.parse_args()
 
-    report: dict = {"started_at": datetime.now(UTC).isoformat(), "config": vars(args)}
+    report: dict[str, object] = {"started_at": datetime.now(UTC).isoformat(), "config": vars(args)}
 
     async with httpx.AsyncClient(base_url=args.base_url) as client:
         # Baseline processing time with an empty queue
@@ -110,7 +119,7 @@ async def main() -> None:
         print(f"phase B: {count} submissions at {args.rate_per_minute}/min...")
         submitted: list[tuple[str, float]] = []
         submit_failures = 0
-        waiters: list[asyncio.Task] = []
+        waiters: list[asyncio.Task[WaitResult]] = []
         for i in range(count):
             t0 = time.monotonic()
             code, aid = await submit(client)
