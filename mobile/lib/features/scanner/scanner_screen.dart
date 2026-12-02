@@ -10,6 +10,7 @@ import 'package:mobile_scanner/mobile_scanner.dart';
 import 'package:quisby_rhinestone/app/router.dart';
 import 'package:quisby_rhinestone/data/providers.dart';
 import 'package:quisby_rhinestone/design/ornaments/ornaments.dart';
+import 'package:quisby_rhinestone/design/theme.dart';
 import 'package:quisby_rhinestone/features/payload_result/payload_classifier.dart';
 import 'package:quisby_rhinestone/features/scanner/qr_snapshot.dart';
 import 'package:quisby_rhinestone/features/scanner/scan_deduplicator.dart';
@@ -39,6 +40,8 @@ class _ScannerScreenState extends ConsumerState<ScannerScreen> {
   final _deduplicator = ScanDeduplicator();
   var _handling = false;
   var _flash = false;
+  var _manualMode = false;
+  BarcodeCapture? _latestCapture;
 
   @override
   void dispose() {
@@ -46,6 +49,25 @@ class _ScannerScreenState extends ConsumerState<ScannerScreen> {
       unawaited(_controller.dispose());
     }
     super.dispose();
+  }
+
+  void _onCameraDetect(BarcodeCapture capture) {
+    _latestCapture = capture;
+    if (!_manualMode) {
+      unawaited(_onDetect(capture, ScanSource.camera));
+    }
+  }
+
+  /// Manual capture: act on whatever is currently in front of the camera.
+  Future<void> _manualScan() async {
+    final capture = _latestCapture;
+    final hasCode = capture?.barcodes.any((b) => b.rawValue != null) ?? false;
+    if (capture == null || !hasCode) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('No QR code in view')));
+      return;
+    }
+    _deduplicator.reset();
+    await _onDetect(capture, ScanSource.camera);
   }
 
   Future<void> _onDetect(BarcodeCapture capture, ScanSource source) async {
@@ -138,7 +160,7 @@ class _ScannerScreenState extends ConsumerState<ScannerScreen> {
             MobileScanner(
               controller: _controller,
               scanWindow: window,
-              onDetect: (capture) => _onDetect(capture, ScanSource.camera),
+              onDetect: _onCameraDetect,
               errorBuilder: (context, error) => _CameraProblem(error: error, onGallery: _scanFromGallery),
             ),
             const ScannerViewfinder(),
@@ -149,6 +171,28 @@ class _ScannerScreenState extends ConsumerState<ScannerScreen> {
                 child: const ColoredBox(color: Color(0xFFC9A14A)),
               ),
             ),
+            Align(
+              alignment: Alignment.centerRight,
+              child: Padding(
+                padding: const EdgeInsets.only(right: 8),
+                child: _ZoomRail(controller: _controller),
+              ),
+            ),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: Padding(
+                padding: const EdgeInsets.only(left: 8),
+                child: _ModeRail(manualMode: _manualMode, onChanged: (manual) => setState(() => _manualMode = manual)),
+              ),
+            ),
+            if (_manualMode)
+              Align(
+                alignment: Alignment.bottomCenter,
+                child: Padding(
+                  padding: const EdgeInsets.only(bottom: 112),
+                  child: _ScanShutter(onPressed: _manualScan),
+                ),
+              ),
             Positioned(
               left: 16,
               right: 16,
@@ -237,6 +281,99 @@ class _CameraProblem extends StatelessWidget {
               ],
             ),
           ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Vertical zoom control on the right edge of the viewfinder. The slider
+/// reflects the camera's actual zoom — including autoZoom adjustments — and
+/// dragging it takes manual control.
+class _ZoomRail extends StatelessWidget {
+  const new({required this.controller});
+
+  final MobileScannerController controller;
+
+  @override
+  Widget build(BuildContext context) {
+    final ornaments = Theme.of(context).ornaments;
+    return WoodPanel(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(Icons.add, size: 18, color: ornaments.gilt),
+          RotatedBox(
+            quarterTurns: 3,
+            child: SizedBox(
+              width: 140,
+              child: ValueListenableBuilder(
+                valueListenable: controller,
+                builder: (context, state, _) =>
+                    Slider(value: state.zoomScale.clamp(0.0, 1.0), onChanged: controller.setZoomScale),
+              ),
+            ),
+          ),
+          Icon(Icons.remove, size: 18, color: ornaments.gilt),
+        ],
+      ),
+    );
+  }
+}
+
+/// Automatic/manual capture toggle on the left edge of the viewfinder.
+/// Automatic detects continuously; manual reveals the shutter button instead.
+class _ModeRail extends StatelessWidget {
+  const new({required this.manualMode, required this.onChanged});
+
+  final bool manualMode;
+  final ValueChanged<bool> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return WoodPanel(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(Icons.qr_code_scanner, size: 18, color: theme.ornaments.gilt),
+          Tooltip(
+            message: manualMode
+                ? 'Manual capture: tap the shutter to scan'
+                : 'Automatic capture: codes scan as they appear',
+            child: Switch(value: !manualMode, onChanged: (automatic) => onChanged(!automatic)),
+          ),
+          Text(manualMode ? 'Manual' : 'Auto', style: theme.textTheme.labelSmall),
+        ],
+      ),
+    );
+  }
+}
+
+/// The gilt shutter button shown only in manual capture mode.
+class _ScanShutter extends StatelessWidget {
+  const new({required this.onPressed});
+
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final ornaments = Theme.of(context).ornaments;
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: onPressed,
+        customBorder: const CircleBorder(),
+        child: Container(
+          width: 72,
+          height: 72,
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            color: ornaments.giltHighlight,
+            border: Border.all(color: ornaments.giltShadow, width: 2),
+            boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.35), blurRadius: 8)],
+          ),
+          child: Icon(Icons.qr_code_scanner, size: 32, color: ornaments.woodDark, semanticLabel: 'Scan now'),
         ),
       ),
     );
