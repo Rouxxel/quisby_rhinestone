@@ -89,6 +89,7 @@ The mobile client is responsible for:
 - Local-only scan history and report persistence using SQLite
 - A dedicated Data & Storage screen showing local usage and deletion controls
 - Android platform surfaces that launch the scanner: a home-screen widget (scan button) and a Quick Settings tile. Live camera preview inside a widget is architecturally impossible — RemoteViews are rendered by the launcher process and support only basic views — so both surfaces open the app instead
+- iOS platform surfaces (same constraint): a WidgetKit home-screen widget and, on iOS 18+, a Control Center control (`ControlWidget`); before iOS 18 no Control Center equivalent exists. iOS widgets are timeline-rendered SwiftUI snapshots, so the no-live-camera constraint is identical. Both deep-link via the `quisbyrhinestone://` custom scheme; since the app starts on the scanner, no routing code is needed
 
 The mobile client is not responsible for:
 
