@@ -2,15 +2,22 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:quisby_rhinestone/app/router.dart';
+import 'package:quisby_rhinestone/core/external_actions.dart';
 import 'package:quisby_rhinestone/core/risk_level.dart';
 import 'package:quisby_rhinestone/data/providers.dart';
 import 'package:quisby_rhinestone/data/scan_repository.dart';
 import 'package:quisby_rhinestone/design/ornaments/ornaments.dart';
 import 'package:quisby_rhinestone/design/theme.dart';
+import 'package:quisby_rhinestone/features/analysis/analysis_controller.dart';
+import 'package:quisby_rhinestone/features/analysis/analysis_report_screen.dart';
 import 'package:quisby_rhinestone/features/history/history_screen.dart';
+import 'package:quisby_rhinestone/features/payload_result/confirm_action_dialog.dart';
 import 'package:quisby_rhinestone/features/payload_result/payload.dart';
 import 'package:quisby_rhinestone/features/payload_result/url_facts.dart';
 import 'package:quisby_rhinestone/features/payload_result/url_heuristics.dart';
+import 'package:quisby_rhinestone/features/quick_check/quick_check_controller.dart';
+import 'package:quisby_rhinestone/features/quick_check/quick_check_report_screen.dart';
 
 TextStyle _sectionTitleStyle(ThemeData theme) => (theme.textTheme.titleMedium ?? const TextStyle()).copyWith(
   color: theme.ornaments.gilt,
@@ -182,6 +189,10 @@ class HistoryDetailScreen extends ConsumerWidget {
                     ],
                   ),
                 ),
+                if (entry.payloadType == PayloadType.url && detail.payloadFull != null) ...[
+                  const SizedBox(height: 12),
+                  _UrlActions(url: detail.payloadFull!, entryId: entry.id, report: report),
+                ],
                 if (report != null) ...[
                   const SizedBox(height: 12),
                   Center(child: WaxSealBadge(level: RiskLevel.fromApi(report.report['riskLevel'] as String?))),
@@ -267,6 +278,85 @@ class HistoryDetailScreen extends ConsumerWidget {
     revision.bump();
     if (context.mounted) {
       context.pop();
+    }
+  }
+}
+
+/// The same actions offered on a fresh scan result, so analysis can be
+/// deferred: quick check and sandbox analysis are offered only when no
+/// report of that tier exists yet (a static quick check can still be
+/// escalated to the sandbox), mirroring the live-scan flow.
+class _UrlActions extends ConsumerWidget {
+  const new({required this.url, required this.entryId, required this.report});
+
+  final String url;
+  final String entryId;
+  final ReportCopy? report;
+
+  bool get _staticOnly => report != null && report!.report['staticInspection'] == true;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final uri = Uri.tryParse(url.trim());
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (report == null) ...[
+          GiltButton(label: 'Quick check', icon: Icons.bolt, onPressed: () => _quickCheck(context, ref)),
+          const SizedBox(height: 8),
+          GiltButton(label: 'Analyze in sandbox', icon: Icons.travel_explore, onPressed: () => _analyze(context, ref)),
+          const SizedBox(height: 8),
+        ] else if (_staticOnly) ...[
+          GiltButton(label: 'Analyze in sandbox', icon: Icons.travel_explore, onPressed: () => _analyze(context, ref)),
+          const SizedBox(height: 8),
+        ],
+        if (uri != null) ...[
+          EngravedButton(label: 'Open in browser', icon: Icons.open_in_new, onPressed: () => _open(context, ref, uri)),
+          const SizedBox(height: 8),
+        ],
+        EngravedButton(label: 'Copy', icon: Icons.copy, onPressed: () => _copy(context, ref)),
+      ],
+    );
+  }
+
+  Future<void> _quickCheck(BuildContext context, WidgetRef ref) async {
+    if (!await ensureQuickCheckDisclosure(context, ref) || !context.mounted) {
+      return;
+    }
+    await context.push(
+      AppRoutes.quickCheck,
+      extra: QuickCheckRequest(url: url.trim(), scanEntryId: entryId),
+    );
+  }
+
+  Future<void> _analyze(BuildContext context, WidgetRef ref) async {
+    if (!await ensureRemoteDisclosure(context, ref) || !context.mounted) {
+      return;
+    }
+    await context.push(
+      AppRoutes.analysis,
+      extra: AnalysisRequest(url: url.trim(), scanEntryId: entryId),
+    );
+  }
+
+  Future<void> _open(BuildContext context, WidgetRef ref, Uri uri) async {
+    final confirmed = await confirmExternalAction(
+      context,
+      title: 'Open in browser?',
+      explanation: 'The link is opened in your browser. Nothing is fetched before you confirm.',
+      confirmLabel: 'Open in browser',
+      warning: uri.scheme != 'https' ? 'The link is not encrypted (no HTTPS).' : null,
+    );
+    if (!confirmed || !context.mounted) {
+      return;
+    }
+    await ref.read(externalLauncherProvider).open(uri);
+  }
+
+  Future<void> _copy(BuildContext context, WidgetRef ref) async {
+    await ref.read(externalLauncherProvider).copy(url);
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Copied to the clipboard')));
     }
   }
 }

@@ -165,6 +165,46 @@ void main() {
       expect(find.text('Findings'), findsOneWidget);
     });
 
+    testWidgets('detail offers quick check, analysis, open and copy when no report exists', (tester) async {
+      late String id;
+      await tester.runAsync(() async {
+        id = await t.repository.saveScan(t.scan('https://fresh.example/'));
+      });
+      await open(tester, '/history/$id');
+      await settle(tester);
+      expect(find.text('Quick check'), findsOneWidget);
+      expect(find.text('Analyze in sandbox'), findsOneWidget);
+      expect(find.text('Open in browser'), findsOneWidget);
+      expect(find.text('Copy'), findsOneWidget);
+    });
+
+    testWidgets('detail after a static quick check offers only the sandbox escalation', (tester) async {
+      late String id;
+      await tester.runAsync(() async {
+        id = await t.repository.saveScan(t.scan('https://static.example/'));
+        await t.repository.saveReportCopy(id, {...report, 'staticInspection': true});
+      });
+      await open(tester, '/history/$id');
+      await settle(tester);
+      expect(find.text('Quick check'), findsNothing);
+      expect(find.text('Analyze in sandbox'), findsOneWidget);
+      expect(find.text('Open in browser'), findsOneWidget);
+    });
+
+    testWidgets('detail after a sandbox analysis offers no re-analysis, only open and copy', (tester) async {
+      late String id;
+      await tester.runAsync(() async {
+        id = await t.repository.saveScan(t.scan('https://sandboxed.example/'));
+        await t.repository.saveReportCopy(id, report);
+      });
+      await open(tester, '/history/$id');
+      await settle(tester);
+      expect(find.text('Quick check'), findsNothing);
+      expect(find.text('Analyze in sandbox'), findsNothing);
+      expect(find.text('Open in browser'), findsOneWidget);
+      expect(find.text('Copy'), findsOneWidget);
+    });
+
     testWidgets('detail shows payload, timeline, and a clearly historical report copy; delete asks first', (
       tester,
     ) async {

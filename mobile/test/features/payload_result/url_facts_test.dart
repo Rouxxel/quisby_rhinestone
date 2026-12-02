@@ -84,6 +84,10 @@ void main() {
   group('UrlFacts downloads and tracking', () {
     test('detects direct downloads', () {
       expect(factsFor('https://example.com/app.apk').single, contains('Android app package'));
+      expect(factsFor('https://example.com/files/report.xlsm').single, contains('macro-enabled Excel spreadsheet'));
+      expect(factsFor('https://example.com/video.mkv').single, contains('video file'));
+      expect(factsFor('https://example.com/setup.deb').single, contains('Debian Linux package'));
+      expect(factsFor('https://example.com/page.html'), isEmpty);
       expect(factsFor('https://example.com/files/document.pdf').single, contains('PDF document'));
       expect(factsFor('https://example.com/noextension'), isEmpty);
     });
