@@ -1,0 +1,12 @@
+# Gitleaks configuration — extends the default rule set.
+# https://github.com/gitleaks/gitleaks#configuration
+[extend]
+useDefault = true
+
+# data/regex_patterns_common.json is a catalogue of example patterns: its
+# "secrets" (the canonical jwt.io example token, sample passwords, ...) are
+# documentation by design, not credentials. Allowlist the file as a whole —
+# anything added to it in the future is an example by definition.
+[allowlist]
+description = "reference pattern catalogue contains example values, not secrets"
+paths = ['''data/regex_patterns_common\.json''']

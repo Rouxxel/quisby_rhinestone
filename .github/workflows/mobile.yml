@@ -7,7 +7,8 @@ on:
   pull_request:
     paths: ['mobile/**', '.github/workflows/mobile.yml']
 
-permissions: {}
+permissions:
+  contents: read
 
 jobs:
   test:
