@@ -41,7 +41,6 @@ class _ScannerScreenState extends ConsumerState<ScannerScreen> {
   var _handling = false;
   var _flash = false;
   var _manualMode = false;
-  var _zoomOnRight = true;
   BarcodeCapture? _latestCapture;
 
   @override
@@ -56,6 +55,18 @@ class _ScannerScreenState extends ConsumerState<ScannerScreen> {
     _latestCapture = capture;
     if (!_manualMode) {
       unawaited(_onDetect(capture, ScanSource.camera));
+    }
+  }
+
+  /// The zoom control's screen edge is a preference: flipping it persists.
+  void _flipZoomSide() {
+    final settings = ref.read(localSettingsProvider).value;
+    if (settings != null) {
+      unawaited(
+        ref
+            .read(localSettingsProvider.notifier)
+            .save(settings.copyWith(zoomControlOnRight: !settings.zoomControlOnRight)),
+      );
     }
   }
 
@@ -176,11 +187,13 @@ class _ScannerScreenState extends ConsumerState<ScannerScreen> {
             // leaves free beside it — never over the guide overlay. The user
             // picks which edge; right-handed is the default.
             Align(
-              alignment: _zoomOnRight ? Alignment.centerRight : Alignment.centerLeft,
+              alignment: (ref.watch(localSettingsProvider).value?.zoomControlOnRight ?? true)
+                  ? Alignment.centerRight
+                  : Alignment.centerLeft,
               child: _ZoomRail(
                 controller: _controller,
-                onRight: _zoomOnRight,
-                onFlipSide: () => setState(() => _zoomOnRight = !_zoomOnRight),
+                onRight: ref.watch(localSettingsProvider).value?.zoomControlOnRight ?? true,
+                onFlipSide: _flipZoomSide,
               ),
             ),
             if (_manualMode)

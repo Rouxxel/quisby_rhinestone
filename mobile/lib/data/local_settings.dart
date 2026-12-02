@@ -23,6 +23,7 @@ class LocalSettings {
     this.remoteDisclosureAccepted = false,
     this.quickCheckDisclosureAccepted = false,
     this.urlhausAuthKey = '',
+    this.zoomControlOnRight = true,
   });
 
   /// `false` means session-only mode: nothing is written to the archive.
@@ -43,6 +44,9 @@ class LocalSettings {
   /// Empty means threat-intelligence lookups are skipped (and confidence degrades honestly).
   final String urlhausAuthKey;
 
+  /// Which screen edge the scanner's zoom control hugs; right-handed is the default.
+  final bool zoomControlOnRight;
+
   static const artifactCapChoices = [10, 25, 50, 100, 250];
 
   int get artifactCapBytes => artifactCapMb * 1024 * 1024;
@@ -55,6 +59,7 @@ class LocalSettings {
     bool? remoteDisclosureAccepted,
     bool? quickCheckDisclosureAccepted,
     String? urlhausAuthKey,
+    bool? zoomControlOnRight,
   }) => LocalSettings(
     persistenceEnabled: persistenceEnabled ?? this.persistenceEnabled,
     retention: retention ?? this.retention,
@@ -63,6 +68,7 @@ class LocalSettings {
     remoteDisclosureAccepted: remoteDisclosureAccepted ?? this.remoteDisclosureAccepted,
     quickCheckDisclosureAccepted: quickCheckDisclosureAccepted ?? this.quickCheckDisclosureAccepted,
     urlhausAuthKey: urlhausAuthKey ?? this.urlhausAuthKey,
+    zoomControlOnRight: zoomControlOnRight ?? this.zoomControlOnRight,
   );
 }
 
@@ -79,7 +85,17 @@ class LocalSettingsStore {
   static const _disclosure = 'remote_disclosure_accepted';
   static const _qcDisclosure = 'quick_check_disclosure_accepted';
   static const _urlhausKey = 'urlhaus_auth_key';
-  static const Set<String> keys = {_persistence, _retention, _cap, _fullFrame, _disclosure, _qcDisclosure, _urlhausKey};
+  static const _zoomSide = 'zoom_control_on_right';
+  static const Set<String> keys = {
+    _persistence,
+    _retention,
+    _cap,
+    _fullFrame,
+    _disclosure,
+    _qcDisclosure,
+    _urlhausKey,
+    _zoomSide,
+  };
 
   Future<LocalSettings> load() async {
     const defaults = LocalSettings();
@@ -93,6 +109,7 @@ class LocalSettingsStore {
       remoteDisclosureAccepted: await _prefs.getBool(_disclosure) ?? defaults.remoteDisclosureAccepted,
       quickCheckDisclosureAccepted: await _prefs.getBool(_qcDisclosure) ?? defaults.quickCheckDisclosureAccepted,
       urlhausAuthKey: await _prefs.getString(_urlhausKey) ?? defaults.urlhausAuthKey,
+      zoomControlOnRight: await _prefs.getBool(_zoomSide) ?? defaults.zoomControlOnRight,
     );
   }
 
@@ -104,6 +121,7 @@ class LocalSettingsStore {
     await _prefs.setBool(_disclosure, settings.remoteDisclosureAccepted);
     await _prefs.setBool(_qcDisclosure, settings.quickCheckDisclosureAccepted);
     await _prefs.setString(_urlhausKey, settings.urlhausAuthKey);
+    await _prefs.setBool(_zoomSide, settings.zoomControlOnRight);
   }
 
   /// Restores every preference to its default (scan data is untouched).

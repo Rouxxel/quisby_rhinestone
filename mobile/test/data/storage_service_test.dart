@@ -208,6 +208,7 @@ void main() {
         (settings.persistenceEnabled, settings.retention, settings.artifactCapMb, settings.fullFrameSnapshots),
         (true, RetentionPeriod.days30, 50, false),
       );
+      expect(settings.zoomControlOnRight, isTrue);
       expect(settings.artifactCapBytes, 50 * 1024 * 1024);
     });
 
@@ -226,8 +227,11 @@ void main() {
         (loaded.persistenceEnabled, loaded.retention, loaded.artifactCapMb, loaded.fullFrameSnapshots),
         (false, RetentionPeriod.days7, 10, true),
       );
+      await store.save(loaded.copyWith(zoomControlOnRight: false));
+      expect((await store.load()).zoomControlOnRight, isFalse);
       await store.reset();
       expect((await store.load()).retention, RetentionPeriod.days30);
+      expect((await store.load()).zoomControlOnRight, isTrue);
     });
 
     test('invalid stored values fall back to defaults', () async {
