@@ -196,54 +196,54 @@ class _ScannerScreenState extends ConsumerState<ScannerScreen> {
                 onFlipSide: _flipZoomSide,
               ),
             ),
-            if (_manualMode)
-              Align(
-                alignment: Alignment.bottomCenter,
-                child: Padding(
-                  padding: const EdgeInsets.only(bottom: 112),
-                  child: _ScanShutter(onPressed: _manualScan),
-                ),
-              ),
             Positioned(
               left: 16,
               right: 16,
               bottom: 24,
-              child: WoodPanel(
-                child: Row(
-                  children: [
-                    const Expanded(
-                      child: Text('Point the camera at a QR code. Nothing opens without your permission.'),
-                    ),
-                    Tooltip(
-                      message: _manualMode
-                          ? 'Manual capture: tap the shutter to scan'
-                          : 'Automatic capture: codes scan as they appear',
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          SizedBox(
-                            height: 32,
-                            child: Switch(
-                              value: !_manualMode,
-                              onChanged: (automatic) => setState(() => _manualMode = !automatic),
-                            ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (_manualMode) ...[_ScanShutter(onPressed: _manualScan), const SizedBox(height: 12)],
+                  WoodPanel(
+                    child: Row(
+                      children: [
+                        const Expanded(
+                          child: Text('Point the camera at a QR code. Nothing opens without your permission.'),
+                        ),
+                        Tooltip(
+                          message: _manualMode
+                              ? 'Manual capture: tap the shutter to scan'
+                              : 'Automatic capture: codes scan as they appear',
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              SizedBox(
+                                height: 32,
+                                child: Switch(
+                                  value: !_manualMode,
+                                  onChanged: (automatic) => setState(() => _manualMode = !automatic),
+                                ),
+                              ),
+                              Text(_manualMode ? 'Manual' : 'Auto', style: Theme.of(context).textTheme.labelSmall),
+                            ],
                           ),
-                          Text(_manualMode ? 'Manual' : 'Auto', style: Theme.of(context).textTheme.labelSmall),
-                        ],
-                      ),
+                        ),
+                        ValueListenableBuilder(
+                          valueListenable: _controller,
+                          builder: (context, state, _) => state.torchState == TorchState.unavailable
+                              ? const SizedBox.shrink()
+                              : IconButton(
+                                  tooltip: state.torchState == TorchState.on
+                                      ? 'Turn off the light'
+                                      : 'Turn on the light',
+                                  icon: Icon(state.torchState == TorchState.on ? Icons.flash_on : Icons.flash_off),
+                                  onPressed: _controller.toggleTorch,
+                                ),
+                        ),
+                      ],
                     ),
-                    ValueListenableBuilder(
-                      valueListenable: _controller,
-                      builder: (context, state, _) => state.torchState == TorchState.unavailable
-                          ? const SizedBox.shrink()
-                          : IconButton(
-                              tooltip: state.torchState == TorchState.on ? 'Turn off the light' : 'Turn on the light',
-                              icon: Icon(state.torchState == TorchState.on ? Icons.flash_on : Icons.flash_off),
-                              onPressed: _controller.toggleTorch,
-                            ),
-                    ),
-                  ],
-                ),
+                  ),
+                ],
               ),
             ),
           ],
