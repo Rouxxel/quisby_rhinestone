@@ -11,7 +11,7 @@ bool ambientFleursSuppressed = false;
 /// content, layered over the damask pattern. Positions are stratified over a
 /// grid so ornaments never stack on top of each other.
 ///
-/// The effect is deliberately faint (peak opacity below 0.1) so it never
+/// The effect is deliberately faint (peak opacity below ~0.14) so it never
 /// competes with text. When the platform requests reduced motion, nothing is
 /// rendered at all.
 class AmbientFleurs extends StatefulWidget {
@@ -52,8 +52,8 @@ class _AmbientFleursState extends State<AmbientFleurs> with SingleTickerProvider
         y: (row + 0.25 + random.nextDouble() * 0.5) / rows,
         size: 52 + random.nextDouble() * 58,
         phase: random.nextDouble(),
-        speed: 0.6 + random.nextDouble() * 0.8,
-        peakOpacity: 0.05 + random.nextDouble() * 0.05,
+        speed: (0.6 + random.nextDouble() * 0.8) * 1.2,
+        peakOpacity: (0.05 + random.nextDouble() * 0.05) * 1.35,
         driftAngle: random.nextDouble() * 2 * math.pi,
       );
     });
