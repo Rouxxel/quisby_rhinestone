@@ -59,7 +59,7 @@ All branding artwork was supplied by the project owner (Sebastian Russo). The cu
 | `branding/app_icons/` | appicon.co pack: iOS `AppIcon.appiconset`, iOS 26 `AppIcon.icon`, Android mipmaps, adaptive foreground, store icons | Launcher icons |
 | `branding/source/init_logo.jpeg`, `init_logo_no_text.jpeg` | v1 artwork (superseded by v3, kept for reference) | — |
 | `others/logo_v2.jpeg` | v2 artwork (superseded, kept for reference) | — |
-| `images/ornaments/fleur_de_lis.png` | Fleur-de-lis extracted from the v3 emblem, purple keyed out by colour distance with fringe unmixing | `AmbientFleurs` background ornament |
+| `images/ornaments/fleur_de_lis.png` | Standalone gilt fleur-de-lis artwork (user-supplied `fleur_de_lis.jpeg`), white background flood-keyed, JPEG specks removed, cropped to content — replaces the earlier emblem extraction, which was cut off | `AmbientFleurs` background ornament |
 
 Wiring:
 

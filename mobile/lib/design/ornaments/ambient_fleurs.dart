@@ -7,8 +7,9 @@ import 'package:material_ui/material_ui.dart';
 /// suppresses the effect globally. The widget's own test re-enables it.
 bool ambientFleursSuppressed = false;
 
-/// Ambient fleur-de-lis ornaments that fade in and out very slowly at random
-/// positions behind the content, layered over the damask pattern.
+/// Ambient fleur-de-lis ornaments that fade in and out very slowly behind the
+/// content, layered over the damask pattern. Positions are stratified over a
+/// grid so ornaments never stack on top of each other.
 ///
 /// The effect is deliberately faint (peak opacity below 0.1) so it never
 /// competes with text. When the platform requests reduced motion, nothing is
@@ -35,11 +36,21 @@ class _AmbientFleursState extends State<AmbientFleurs> with SingleTickerProvider
     super.initState();
     _controller = AnimationController(vsync: this, duration: const Duration(seconds: 30));
     final random = math.Random(widget.seed ?? math.Random().nextInt(1 << 30));
+    // Stratified placement: one fleur per randomly-assigned grid cell, jittered
+    // inside the middle of its cell. Independent uniform positions cluster by
+    // chance — several ornaments stacked on top of each other — the grid
+    // guarantees separation proportional to the screen instead.
+    final cols = math.sqrt(widget.count).ceil();
+    final rows = (widget.count / cols).ceil();
+    final cells = [for (var i = 0; i < cols * rows; i++) i]..shuffle(random);
     _fleurs = List.generate(widget.count, (index) {
+      final cell = cells[index];
+      final col = cell % cols;
+      final row = cell ~/ cols;
       return _Fleur(
-        x: 0.12 + random.nextDouble() * 0.76,
-        y: 0.10 + random.nextDouble() * 0.80,
-        size: 52 + random.nextDouble() * 88,
+        x: (col + 0.25 + random.nextDouble() * 0.5) / cols,
+        y: (row + 0.25 + random.nextDouble() * 0.5) / rows,
+        size: 52 + random.nextDouble() * 58,
         phase: random.nextDouble(),
         speed: 0.6 + random.nextDouble() * 0.8,
         peakOpacity: 0.05 + random.nextDouble() * 0.05,
