@@ -139,4 +139,38 @@ void main() {
       });
     }
   });
+
+  group('DialogActions', () {
+    for (final textScale in [1.0, 2.0]) {
+      testWidgets('keeps dialog buttons side by side on a narrow phone (text scale: $textScale)', (tester) async {
+        tester.view.physicalSize = const Size(360, 800);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        await tester.pumpWidget(
+          themed(
+            AlertDialog(
+              title: const Text('Analyze in a remote sandbox?'),
+              actions: [
+                DialogActions(
+                  children: [
+                    EngravedButton(label: 'Not now', onPressed: () {}),
+                    GiltButton(label: 'I understand, analyze', onPressed: () {}),
+                  ],
+                ),
+              ],
+            ),
+            textScale: textScale,
+            disableAnimations: true,
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+        final cancel = tester.getRect(find.byType(OutlinedButton));
+        final confirm = tester.getRect(find.byType(FilledButton));
+        expect(cancel.top, confirm.top);
+        expect(cancel.height, confirm.height);
+        expect(cancel.right, lessThan(confirm.left));
+      });
+    }
+  });
 }

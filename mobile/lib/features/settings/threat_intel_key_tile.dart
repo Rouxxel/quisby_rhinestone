@@ -63,8 +63,12 @@ class ThreatIntelKeyTile extends ConsumerWidget {
           ),
         ),
         actions: [
-          EngravedButton(label: 'Cancel', onPressed: () => Navigator.of(context).pop()),
-          GiltButton(label: 'Save', onPressed: () => Navigator.of(context).pop(controller.text.trim())),
+          DialogActions(
+            children: [
+              EngravedButton(label: 'Cancel', onPressed: () => Navigator.of(context).pop()),
+              GiltButton(label: 'Save', onPressed: () => Navigator.of(context).pop(controller.text.trim())),
+            ],
+          ),
         ],
       ),
     );

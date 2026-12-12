@@ -43,8 +43,12 @@ class _ExportScreenState extends ConsumerState<ExportScreen> {
             'The redacted export already contains types, verdicts, timestamps, and reports without raw content.',
           ),
           actions: [
-            TextButton(onPressed: () => Navigator.of(context).pop(false), child: const Text('Use redacted instead')),
-            FilledButton(onPressed: () => Navigator.of(context).pop(true), child: const Text('Export everything')),
+            DialogActions(
+              children: [
+                EngravedButton(label: 'Use redacted instead', onPressed: () => Navigator.of(context).pop(false)),
+                GiltButton(label: 'Export everything', onPressed: () => Navigator.of(context).pop(true)),
+              ],
+            ),
           ],
         ),
       );

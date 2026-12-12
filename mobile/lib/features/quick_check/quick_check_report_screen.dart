@@ -40,8 +40,12 @@ Future<bool> ensureQuickCheckDisclosure(BuildContext context, WidgetRef ref) asy
         ),
       ),
       actions: [
-        EngravedButton(label: 'Not now', onPressed: () => Navigator.of(context).pop(false)),
-        GiltButton(label: 'I understand, check', onPressed: () => Navigator.of(context).pop(true)),
+        DialogActions(
+          children: [
+            EngravedButton(label: 'Not now', onPressed: () => Navigator.of(context).pop(false)),
+            GiltButton(label: 'I understand, check', onPressed: () => Navigator.of(context).pop(true)),
+          ],
+        ),
       ],
     ),
   );

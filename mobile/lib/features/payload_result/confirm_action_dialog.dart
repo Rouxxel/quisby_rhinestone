@@ -46,8 +46,12 @@ Future<bool> confirmExternalAction(
         ),
       ),
       actions: [
-        EngravedButton(label: 'Cancel', onPressed: () => Navigator.of(context).pop(false)),
-        GiltButton(label: confirmLabel, onPressed: () => Navigator.of(context).pop(true)),
+        DialogActions(
+          children: [
+            EngravedButton(label: 'Cancel', onPressed: () => Navigator.of(context).pop(false)),
+            GiltButton(label: confirmLabel, onPressed: () => Navigator.of(context).pop(true)),
+          ],
+        ),
       ],
     ),
   );

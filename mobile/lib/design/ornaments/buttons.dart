@@ -63,3 +63,25 @@ class EngravedButton extends StatelessWidget {
         : OutlinedButton.icon(onPressed: onPressed, style: style, icon: Icon(icon), label: text);
   }
 }
+
+/// Dialog actions laid out side by side in equal halves.
+///
+/// [AlertDialog] stacks its actions vertically as soon as they do not fit on
+/// one line; this row keeps them beside each other and lets long labels wrap
+/// instead. Pass it as the only entry of `AlertDialog.actions`.
+class DialogActions extends StatelessWidget {
+  const new({required this.children, super.key});
+
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) {
+    return IntrinsicHeight(
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        spacing: 12,
+        children: [for (final child in children) Expanded(child: child)],
+      ),
+    );
+  }
+}

@@ -266,8 +266,12 @@ class HistoryDetailScreen extends ConsumerWidget {
         title: const Text('Delete this scan?'),
         content: const Text('The scan, its report copy, and its images are removed from this device.'),
         actions: [
-          EngravedButton(label: 'Cancel', onPressed: () => Navigator.of(context).pop(false)),
-          GiltButton(label: 'Delete', onPressed: () => Navigator.of(context).pop(true)),
+          DialogActions(
+            children: [
+              EngravedButton(label: 'Cancel', onPressed: () => Navigator.of(context).pop(false)),
+              GiltButton(label: 'Delete', onPressed: () => Navigator.of(context).pop(true)),
+            ],
+          ),
         ],
       ),
     );
