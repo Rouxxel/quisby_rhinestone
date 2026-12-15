@@ -176,6 +176,8 @@ void main() {
       expect(find.text('Analyze in sandbox'), findsOneWidget);
       expect(find.text('Open in browser'), findsOneWidget);
       expect(find.text('Copy'), findsOneWidget);
+      // The actions sit at the top, above the content and everything after it
+      expect(tester.getRect(find.text('Copy')).bottom, lessThan(tester.getRect(find.text('Content')).top));
     });
 
     testWidgets('detail after a static quick check offers only the sandbox escalation', (tester) async {

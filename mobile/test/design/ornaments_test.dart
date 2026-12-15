@@ -300,5 +300,29 @@ void main() {
         expect(frame.bottom - picture.bottom, closeTo(inset, 0.01));
       });
     }
+
+    testWidgets('a footer sits in the same frame, below the picture', (tester) async {
+      await tester.pumpWidget(
+        themed(
+          Center(
+            child: SizedBox(
+              width: 300,
+              child: GildedPictureFrame(
+                footer: EngravedButton(label: 'Copy', onPressed: () {}),
+                child: const SizedBox(key: Key('picture'), height: 200),
+              ),
+            ),
+          ),
+        ),
+      );
+      expect(tester.takeException(), isNull);
+      final frame = tester.getRect(find.byType(GildedPictureFrame));
+      final picture = tester.getRect(find.byKey(const Key('picture')));
+      final footer = tester.getRect(find.byType(OutlinedButton));
+      expect(footer.top, greaterThan(picture.bottom));
+      expect(footer.bottom, lessThan(frame.bottom - 26));
+      expect(footer.left, greaterThan(frame.left + 26));
+      expect(footer.right, lessThan(frame.right - 26));
+    });
   });
 }

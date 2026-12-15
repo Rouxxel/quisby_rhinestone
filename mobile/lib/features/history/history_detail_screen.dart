@@ -146,6 +146,10 @@ class HistoryDetailScreen extends ConsumerWidget {
             final report = detail.reportCopy;
             final facts = urlFactsFor(detail);
             final findingsCount = detail.heuristics.length + facts.length;
+            final hasSnapshot = entry.snapshotPath != null && artifacts.fileFor(entry.snapshotPath!).existsSync();
+            final actions = entry.payloadType == PayloadType.url && detail.payloadFull != null
+                ? _UrlActions(url: detail.payloadFull!, entryId: entry.id, report: report)
+                : null;
             return ListView(
               padding: const EdgeInsets.all(16),
               children: [
@@ -154,11 +158,13 @@ class HistoryDetailScreen extends ConsumerWidget {
                   subtitle: 'Scanned ${format.format(entry.scannedAt.toLocal())}',
                 ),
                 const SizedBox(height: 12),
-                if (entry.snapshotPath != null && artifacts.fileFor(entry.snapshotPath!).existsSync())
+                if (hasSnapshot)
+                  // The actions hang in the picture's own frame, as its predella
                   Center(
                     child: FractionallySizedBox(
                       widthFactor: 0.9,
                       child: GildedPictureFrame(
+                        footer: actions,
                         child: Image.file(
                           artifacts.fileFor(entry.snapshotPath!),
                           fit: BoxFit.contain,
@@ -166,7 +172,9 @@ class HistoryDetailScreen extends ConsumerWidget {
                         ),
                       ),
                     ),
-                  ),
+                  )
+                else if (actions != null)
+                  OrnateFrame(child: actions),
                 const SizedBox(height: 12),
                 CollapsibleFrame(
                   title: 'Content',
@@ -191,10 +199,6 @@ class HistoryDetailScreen extends ConsumerWidget {
                     ],
                   ),
                 ),
-                if (entry.payloadType == PayloadType.url && detail.payloadFull != null) ...[
-                  const SizedBox(height: 12),
-                  _UrlActions(url: detail.payloadFull!, entryId: entry.id, report: report),
-                ],
                 if (report != null) ...[
                   const SizedBox(height: 12),
                   VerdictFrame(
