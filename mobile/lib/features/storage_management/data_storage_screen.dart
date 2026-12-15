@@ -147,62 +147,68 @@ class _DataStorageScreenState extends ConsumerState<DataStorageScreen> {
               ),
             ),
             const FiligreeDivider(),
-            Text('Delete', style: theme.textTheme.titleMedium),
-            const SizedBox(height: 8),
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              spacing: 12,
-              children: [
-                EngravedButton(
-                  label: 'Clear images',
-                  onPressed: () => _confirmAndRun(
-                    title: 'Clear images?',
-                    explanation: 'QR snapshots and page screenshots are deleted. Scan history and reports stay.',
-                    confirmLabel: 'Clear images',
-                    action: storage.clearArtifacts,
+            OrnateFrame(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text('Delete', style: theme.textTheme.titleMedium),
+                  const SizedBox(height: 8),
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    spacing: 12,
+                    children: [
+                      EngravedButton(
+                        label: 'Clear images',
+                        onPressed: () => _confirmAndRun(
+                          title: 'Clear images?',
+                          explanation: 'QR snapshots and page screenshots are deleted. Scan history and reports stay.',
+                          confirmLabel: 'Clear images',
+                          action: storage.clearArtifacts,
+                        ),
+                      ),
+                      EngravedButton(
+                        label: 'Clear history',
+                        onPressed: () => _confirmAndRun(
+                          title: 'Clear scan history?',
+                          explanation: 'Every saved scan, report copy, and their images are deleted from this device.',
+                          confirmLabel: 'Clear history',
+                          action: storage.clearHistory,
+                        ),
+                      ),
+                      EngravedButton(
+                        label: 'Clear temporary files',
+                        onPressed: () => _confirmAndRun(
+                          title: 'Clear temporary files?',
+                          explanation: 'Only transient files are removed. Scans and settings stay.',
+                          confirmLabel: 'Clear',
+                          action: storage.clearTemporary,
+                        ),
+                      ),
+                      GiltButton(
+                        label: 'Delete all scan data',
+                        icon: Icons.delete_forever,
+                        onPressed: () => _confirmAndRun(
+                          title: 'Delete all scan data?',
+                          explanation:
+                              'All scans, report copies, images, export records, and temporary files are permanently deleted. '
+                              'Settings are kept.',
+                          confirmLabel: 'Delete everything',
+                          action: storage.deleteAllContent,
+                        ),
+                      ),
+                      EngravedButton(
+                        label: 'Reset settings',
+                        onPressed: () => _confirmAndRun(
+                          title: 'Reset settings?',
+                          explanation: 'Saving, retention, and storage limits return to their defaults. Scan data is not deleted.',
+                          confirmLabel: 'Reset settings',
+                          action: notifier.reset,
+                        ),
+                      ),
+                    ],
                   ),
-                ),
-                EngravedButton(
-                  label: 'Clear history',
-                  onPressed: () => _confirmAndRun(
-                    title: 'Clear scan history?',
-                    explanation: 'Every saved scan, report copy, and their images are deleted from this device.',
-                    confirmLabel: 'Clear history',
-                    action: storage.clearHistory,
-                  ),
-                ),
-                EngravedButton(
-                  label: 'Clear temporary files',
-                  onPressed: () => _confirmAndRun(
-                    title: 'Clear temporary files?',
-                    explanation: 'Only transient files are removed. Scans and settings stay.',
-                    confirmLabel: 'Clear',
-                    action: storage.clearTemporary,
-                  ),
-                ),
-                GiltButton(
-                  label: 'Delete all scan data',
-                  icon: Icons.delete_forever,
-                  onPressed: () => _confirmAndRun(
-                    title: 'Delete all scan data?',
-                    explanation:
-                        'All scans, report copies, images, export records, and temporary files are permanently deleted. '
-                        'Settings are kept.',
-                    confirmLabel: 'Delete everything',
-                    action: storage.deleteAllContent,
-                  ),
-                ),
-                EngravedButton(
-                  label: 'Reset settings',
-                  onPressed: () => _confirmAndRun(
-                    title: 'Reset settings?',
-                    explanation:
-                        'Saving, retention, and storage limits return to their defaults. Scan data is not deleted.',
-                    confirmLabel: 'Reset settings',
-                    action: notifier.reset,
-                  ),
-                ),
-              ],
+                ],
+              ),
             ),
           ],
         ),
