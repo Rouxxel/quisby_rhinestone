@@ -45,8 +45,8 @@ class _ExportScreenState extends ConsumerState<ExportScreen> {
           actions: [
             DialogActions(
               children: [
-                EngravedButton(label: 'Use redacted instead', onPressed: () => Navigator.of(context).pop(false)),
-                GiltButton(label: 'Export everything', onPressed: () => Navigator.of(context).pop(true)),
+                EngravedButton(label: 'Use redacted', onPressed: () => Navigator.of(context).pop(false)),
+                GiltButton(label: 'Export all', onPressed: () => Navigator.of(context).pop(true)),
               ],
             ),
           ],

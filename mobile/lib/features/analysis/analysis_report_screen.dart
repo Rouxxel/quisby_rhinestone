@@ -37,7 +37,7 @@ Future<bool> ensureRemoteDisclosure(BuildContext context, WidgetRef ref) async {
         DialogActions(
           children: [
             EngravedButton(label: 'Not now', onPressed: () => Navigator.of(context).pop(false)),
-            GiltButton(label: 'I understand, analyze', onPressed: () => Navigator.of(context).pop(true)),
+            GiltButton(label: 'Analyze', onPressed: () => Navigator.of(context).pop(true)),
           ],
         ),
       ],

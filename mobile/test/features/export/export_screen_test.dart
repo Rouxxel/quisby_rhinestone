@@ -94,10 +94,10 @@ void main() {
     await tester.pump();
     await tester.tap(find.text('Export and share'));
     await tester.pump();
-    expect(find.text('Export everything'), findsOneWidget);
+    expect(find.text('Export all'), findsOneWidget);
     expect(share.sharedPaths, isEmpty, reason: 'nothing is exported before the warning is confirmed');
 
-    await tester.tap(find.text('Export everything'));
+    await tester.tap(find.text('Export all'));
     await settle(tester, done: () => share.sharedPaths.isNotEmpty && !File(share.sharedPaths.single).existsSync());
     expect(share.sharedPaths, hasLength(1));
     final jobs = await tester.runAsync(() => t.db.query('export_jobs'));
@@ -110,10 +110,10 @@ void main() {
     await tester.pump();
     await tester.tap(find.text('Export and share'));
     await tester.pump();
-    await tester.tap(find.text('Use redacted instead'));
+    await tester.tap(find.text('Use redacted'));
     await tester.pump();
     expect(share.sharedPaths, isEmpty);
-    expect(find.text('Export everything'), findsNothing);
+    expect(find.text('Export all'), findsNothing);
   });
 
   testWidgets('the provider-governance copy is visible', (tester) async {

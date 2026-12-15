@@ -344,7 +344,7 @@ class _UrlActions extends ConsumerWidget {
       context,
       title: 'Open in browser?',
       explanation: 'The link is opened in your browser. Nothing is fetched before you confirm.',
-      confirmLabel: 'Open in browser',
+      confirmLabel: 'Open',
       warning: uri.scheme != 'https' ? 'The link is not encrypted (no HTTPS).' : null,
     );
     if (!confirmed || !context.mounted) {

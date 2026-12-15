@@ -68,6 +68,25 @@ void main() {
     expect(launcher.opened, isEmpty);
   });
 
+  testWidgets('actions come first, stacked at full width, above the details', (tester) async {
+    await _show(tester, 'https://example.com/menu');
+    final labels = ['Quick check', 'Analyze in sandbox', 'Open in browser', 'Copy'];
+    final rects = [
+      for (final label in labels)
+        tester.getRect(
+          find.ancestor(
+            of: find.text(label),
+            matching: find.byWidgetPredicate((widget) => widget is ButtonStyleButton),
+          ),
+        ),
+    ];
+    for (var i = 1; i < rects.length; i++) {
+      expect(rects[i].top, greaterThan(rects[i - 1].bottom));
+      expect(rects[i].width, rects.first.width);
+    }
+    expect(rects.last.bottom, lessThan(tester.getRect(find.text('Address')).top));
+  });
+
   testWidgets('dismissing the dialog counts as no', (tester) async {
     final launcher = await _show(tester, 'https://example.com');
     await tester.tap(find.text('Open in browser'));
@@ -82,7 +101,7 @@ void main() {
     await tester.tap(find.text('Open in browser'));
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('confirm-warning')), findsNothing);
-    await tester.tap(_inDialog('Open in browser'));
+    await tester.tap(_inDialog('Open'));
     await tester.pumpAndSettle();
     expect(launcher.opened, [Uri.parse('https://example.com/menu')]);
   });
@@ -140,22 +159,23 @@ void main() {
 
   testWidgets('phone, SMS, email, and map actions build the expected URIs after confirmation', (tester) async {
     final cases = {
-      'tel:+441234': ('Call', Uri(scheme: 'tel', path: '+441234')),
-      'SMSTO:+1555:Hi': ('Write message', Uri(scheme: 'sms', path: '+1555', queryParameters: {'body': 'Hi'})),
+      'tel:+441234': ('Call', 'Call', Uri(scheme: 'tel', path: '+441234')),
+      'SMSTO:+1555:Hi': ('Write message', 'Write', Uri(scheme: 'sms', path: '+1555', queryParameters: {'body': 'Hi'})),
       'mailto:a@b.test?subject=Yo': (
         'Write email',
+        'Write',
         Uri(scheme: 'mailto', path: 'a@b.test', queryParameters: {'subject': 'Yo'}),
       ),
-      'geo:51.5,-0.1': ('Open map', Uri.parse('geo:51.5,-0.1')),
+      'geo:51.5,-0.1': ('Open map', 'Open', Uri.parse('geo:51.5,-0.1')),
     };
     for (final entry in cases.entries) {
       final launcher = await _show(tester, entry.key);
       await tester.tap(find.text(entry.value.$1));
       await tester.pumpAndSettle();
       expect(launcher.opened, isEmpty);
-      await tester.tap(_inDialog(entry.value.$1));
+      await tester.tap(_inDialog(entry.value.$2));
       await tester.pumpAndSettle();
-      expect(launcher.opened, [entry.value.$2], reason: entry.key);
+      expect(launcher.opened, [entry.value.$3], reason: entry.key);
     }
   });
 

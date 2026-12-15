@@ -141,6 +141,42 @@ void main() {
   });
 
   group('DialogActions', () {
+    testWidgets('every dialog label fits on one line on a 360dp phone', (tester) async {
+      tester.view.physicalSize = const Size(360, 800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      const pairs = [
+        ('Not now', 'Analyze'),
+        ('Not now', 'Check'),
+        ('Cancel', 'Open'),
+        ('Cancel', 'Delete all'),
+        ('Cancel', 'Reset'),
+        ('Use redacted', 'Export all'),
+      ];
+      for (final (cancel, confirm) in pairs) {
+        await tester.pumpWidget(
+          themed(
+            AlertDialog(
+              title: const Text('Confirm?'),
+              actions: [
+                DialogActions(
+                  children: [
+                    EngravedButton(label: cancel, onPressed: () {}),
+                    GiltButton(label: confirm, onPressed: () {}),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        );
+        final style = Theme.of(tester.element(find.text(confirm))).textTheme.labelLarge!;
+        final oneLine = style.fontSize! * style.height!;
+        for (final label in [cancel, confirm]) {
+          expect(tester.getSize(find.text(label)).height, closeTo(oneLine, 0.5), reason: label);
+        }
+      }
+    });
+
     for (final textScale in [1.0, 2.0]) {
       testWidgets('keeps dialog buttons side by side on a narrow phone (text scale: $textScale)', (tester) async {
         tester.view.physicalSize = const Size(360, 800);
@@ -154,7 +190,7 @@ void main() {
                 DialogActions(
                   children: [
                     EngravedButton(label: 'Not now', onPressed: () {}),
-                    GiltButton(label: 'I understand, analyze', onPressed: () {}),
+                    GiltButton(label: 'Analyze', onPressed: () {}),
                   ],
                 ),
               ],

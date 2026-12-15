@@ -268,7 +268,7 @@ void main() {
 
       await tester.tap(find.text('Delete all scan data'));
       await tester.pumpAndSettle();
-      await tester.tap(find.widgetWithText(FilledButton, 'Delete everything'));
+      await tester.tap(find.widgetWithText(FilledButton, 'Delete all'));
       await settle(tester);
       expect(await tester.runAsync(() => t.repository.count()), 0);
       for (var attempt = 0; attempt < 10 && find.textContaining('(0 scans)').evaluate().isEmpty; attempt++) {
@@ -284,7 +284,7 @@ void main() {
       await open(tester, AppRoutes.dataStorage);
       await tester.tap(find.text('Clear images'));
       await tester.pumpAndSettle();
-      await tester.tap(find.widgetWithText(FilledButton, 'Clear images'));
+      await tester.tap(find.widgetWithText(FilledButton, 'Clear'));
       await settle(tester);
       expect(t.artifacts.filesOnDisk(), isEmpty);
       expect(await tester.runAsync(() => t.repository.count()), 1);

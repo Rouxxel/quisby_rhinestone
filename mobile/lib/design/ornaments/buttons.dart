@@ -22,7 +22,7 @@ class GiltButton extends StatelessWidget {
       disabledBackgroundColor: theme.colorScheme.onSurface.withValues(alpha: 0.12),
       disabledForegroundColor: theme.colorScheme.onSurface.withValues(alpha: 0.5),
       minimumSize: const Size(64, 48),
-      padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 12),
+      padding: _CompactActions.paddingOf(context),
       textStyle: theme.textTheme.labelLarge,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(4),
@@ -52,7 +52,7 @@ class EngravedButton extends StatelessWidget {
     final style = OutlinedButton.styleFrom(
       foregroundColor: theme.colorScheme.primary,
       minimumSize: const Size(64, 48),
-      padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 12),
+      padding: _CompactActions.paddingOf(context),
       textStyle: theme.textTheme.labelLarge,
       side: BorderSide(color: ornaments.gilt, width: 1.4),
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(4)),
@@ -68,7 +68,9 @@ class EngravedButton extends StatelessWidget {
 ///
 /// [AlertDialog] stacks its actions vertically as soon as they do not fit on
 /// one line; this row keeps them beside each other and lets long labels wrap
-/// instead. Pass it as the only entry of `AlertDialog.actions`.
+/// instead. Buttons inside it use compact side padding so short labels fit
+/// on one line on narrow phones. Pass it as the only entry of
+/// `AlertDialog.actions`.
 class DialogActions extends StatelessWidget {
   const new({required this.children, super.key});
 
@@ -76,12 +78,27 @@ class DialogActions extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return IntrinsicHeight(
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        spacing: 12,
-        children: [for (final child in children) Expanded(child: child)],
+    return _CompactActions(
+      child: IntrinsicHeight(
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          spacing: 8,
+          children: [for (final child in children) Expanded(child: child)],
+        ),
       ),
     );
   }
+}
+
+/// Marks buttons as sitting in a [DialogActions] row.
+class _CompactActions extends InheritedWidget {
+  const new({required super.child});
+
+  static EdgeInsets paddingOf(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<_CompactActions>() == null
+      ? const EdgeInsets.symmetric(horizontal: 22, vertical: 12)
+      : const EdgeInsets.symmetric(horizontal: 8, vertical: 12);
+
+  @override
+  bool updateShouldNotify(_CompactActions oldWidget) => false;
 }

@@ -36,6 +36,10 @@ class _PayloadResultScreenState extends ConsumerState<PayloadResultScreen> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final details = _details();
+    final actions = _actions();
+    final actionPanel = actions.isEmpty
+        ? null
+        : Column(crossAxisAlignment: CrossAxisAlignment.stretch, spacing: 8, children: actions);
     return Scaffold(
       appBar: AppBar(title: const Text('Scan result')),
       body: DamaskBackground(
@@ -45,12 +49,18 @@ class _PayloadResultScreenState extends ConsumerState<PayloadResultScreen> {
             CartoucheHeader(title: _title(_payload.type), subtitle: 'Nothing has been opened'),
             const SizedBox(height: 16),
             if (widget.result.snapshot != null)
+              // The actions hang in the picture's own frame, as its predella
               Center(
-                child: ClipRRect(
-                  borderRadius: BorderRadius.circular(4),
-                  child: Image.memory(widget.result.snapshot!, height: 120, semanticLabel: 'Scanned QR code'),
+                child: FractionallySizedBox(
+                  widthFactor: 0.9,
+                  child: GildedPictureFrame(
+                    footer: actionPanel,
+                    child: Image.memory(widget.result.snapshot!, fit: BoxFit.contain, semanticLabel: 'Scanned QR code'),
+                  ),
                 ),
-              ),
+              )
+            else if (actionPanel != null)
+              OrnateFrame(child: actionPanel),
             const SizedBox(height: 12),
             OrnateFrame(
               child: Column(
@@ -74,10 +84,6 @@ class _PayloadResultScreenState extends ConsumerState<PayloadResultScreen> {
               ),
             ),
             for (final warning in _warnings()) ...[const SizedBox(height: 8), _WarningTile(warning: warning)],
-            const SizedBox(height: 8),
-            const FiligreeDivider(),
-            const SizedBox(height: 8),
-            Wrap(spacing: 12, runSpacing: 12, alignment: WrapAlignment.center, children: _actions()),
           ],
         ),
       ),
@@ -226,14 +232,21 @@ class _PayloadResultScreenState extends ConsumerState<PayloadResultScreen> {
     return [
       if (_payload case final UrlPayload url) ...[
         GiltButton(label: 'Quick check', icon: Icons.bolt, onPressed: () => _quickCheck(url)),
-        EngravedButton(label: 'Analyze in sandbox', icon: Icons.travel_explore, onPressed: () => _analyze(url)),
+        GiltButton(label: 'Analyze in sandbox', icon: Icons.travel_explore, onPressed: () => _analyze(url)),
       ],
       if (open != null && open.$2 != null)
-        GiltButton(
-          label: open.$1,
-          icon: Icons.open_in_new,
-          onPressed: () => _confirmAndOpen(open.$1, open.$2!, open.$3),
-        ),
+        if (_payload is UrlPayload)
+          EngravedButton(
+            label: open.$1,
+            icon: Icons.open_in_new,
+            onPressed: () => _confirmAndOpen(open.$1, open.$2!, open.$3),
+          )
+        else
+          GiltButton(
+            label: open.$1,
+            icon: Icons.open_in_new,
+            onPressed: () => _confirmAndOpen(open.$1, open.$2!, open.$3),
+          ),
       if (copyText != null && copyText.isNotEmpty)
         EngravedButton(
           label: _payload is WifiPayload ? 'Copy password' : 'Copy',
@@ -248,7 +261,8 @@ class _PayloadResultScreenState extends ConsumerState<PayloadResultScreen> {
       context,
       title: '$title?',
       explanation: explanation,
-      confirmLabel: title,
+      // The title names the action; the button keeps only its verb: "Open", "Call", "Write"
+      confirmLabel: title.split(' ').first,
       warning: _confirmationWarning(),
     );
     if (!confirmed || !mounted) {

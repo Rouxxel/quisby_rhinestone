@@ -67,7 +67,7 @@ void main() {
     await tester.tap(find.text('Analyze in sandbox'));
     await tester.pump(const Duration(seconds: 1));
     expect(find.textContaining('Only the link is sent'), findsOneWidget);
-    await tester.tap(find.text('I understand, analyze'));
+    await tester.tap(find.text('Analyze'));
 
     // Poll the UI until the sandbox report arrives (the backend gives up after about a minute)
     for (var i = 0; i < 90 && find.byType(WaxSealBadge).evaluate().isEmpty; i++) {

@@ -131,7 +131,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.textContaining('sees your IP address'), findsOneWidget);
     expect(find.textContaining('Static inspection can miss attacks'), findsOneWidget);
-    await tester.tap(find.text('I understand, check'));
+    await tester.tap(find.text('Check'));
     await tester.pumpAndSettle();
     expect(await agreed, isTrue);
 

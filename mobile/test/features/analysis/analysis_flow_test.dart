@@ -306,7 +306,7 @@ void main() {
       await tester.tap(find.text('go'));
       await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
       await tester.pump();
-      await tester.tap(find.text('I understand, analyze'));
+      await tester.tap(find.text('Analyze'));
       await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 100)));
       await tester.pump();
       expect(results, [false, true]);

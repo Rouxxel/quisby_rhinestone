@@ -162,7 +162,7 @@ class _DataStorageScreenState extends ConsumerState<DataStorageScreen> {
                         onPressed: () => _confirmAndRun(
                           title: 'Clear images?',
                           explanation: 'QR snapshots and page screenshots are deleted. Scan history and reports stay.',
-                          confirmLabel: 'Clear images',
+                          confirmLabel: 'Clear',
                           action: storage.clearArtifacts,
                         ),
                       ),
@@ -171,7 +171,7 @@ class _DataStorageScreenState extends ConsumerState<DataStorageScreen> {
                         onPressed: () => _confirmAndRun(
                           title: 'Clear scan history?',
                           explanation: 'Every saved scan, report copy, and their images are deleted from this device.',
-                          confirmLabel: 'Clear history',
+                          confirmLabel: 'Clear',
                           action: storage.clearHistory,
                         ),
                       ),
@@ -192,7 +192,7 @@ class _DataStorageScreenState extends ConsumerState<DataStorageScreen> {
                           explanation:
                               'All scans, report copies, images, export records, and temporary files are permanently deleted. '
                               'Settings are kept.',
-                          confirmLabel: 'Delete everything',
+                          confirmLabel: 'Delete all',
                           action: storage.deleteAllContent,
                         ),
                       ),
@@ -201,7 +201,7 @@ class _DataStorageScreenState extends ConsumerState<DataStorageScreen> {
                         onPressed: () => _confirmAndRun(
                           title: 'Reset settings?',
                           explanation: 'Saving, retention, and storage limits return to their defaults. Scan data is not deleted.',
-                          confirmLabel: 'Reset settings',
+                          confirmLabel: 'Reset',
                           action: notifier.reset,
                         ),
                       ),

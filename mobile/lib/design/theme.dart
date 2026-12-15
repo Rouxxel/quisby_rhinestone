@@ -92,6 +92,7 @@ abstract final class VictorianTheme {
         ),
       ),
       dividerTheme: DividerThemeData(color: scheme.outlineVariant, thickness: 1),
+      dialogTheme: const DialogThemeData(insetPadding: EdgeInsets.symmetric(horizontal: 20, vertical: 24)),
       snackBarTheme: SnackBarThemeData(
         backgroundColor: scheme.inverseSurface,
         contentTextStyle: text.bodyMedium?.copyWith(color: scheme.onInverseSurface),
