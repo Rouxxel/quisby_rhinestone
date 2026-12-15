@@ -180,20 +180,20 @@ class _Report extends ConsumerWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Center(child: WaxSealBadge(level: snapshot.riskLevel)),
-        const SizedBox(height: 12),
-        Text(
-          [
-            if (snapshot.riskScore != null) 'Risk score ${snapshot.riskScore}/100',
-            if (snapshot.confidence != null) 'Confidence: ${snapshot.confidence}',
-          ].join(' · '),
-          textAlign: TextAlign.center,
-          style: theme.textTheme.titleMedium,
+        VerdictFrame(
+          level: snapshot.riskLevel,
+          paragraphs: [
+            if (snapshot.riskScore != null || snapshot.confidence != null)
+              DropCapParagraph(
+                [
+                  if (snapshot.riskScore != null) 'Risk score ${snapshot.riskScore}/100',
+                  if (snapshot.confidence != null) 'Confidence: ${snapshot.confidence}',
+                ].join(' · '),
+                style: theme.textTheme.titleMedium,
+              ),
+            if (snapshot.summary != null) DropCapParagraph(snapshot.summary!, style: theme.textTheme.bodyLarge),
+          ],
         ),
-        if (snapshot.summary != null) ...[
-          const SizedBox(height: 12),
-          OrnateFrame(child: Text(snapshot.summary!, style: theme.textTheme.bodyLarge)),
-        ],
         const SizedBox(height: 12),
         _Section(title: 'Final destination', children: [SelectableText(snapshot.finalUrl ?? 'Not reached')]),
         if (snapshot.redirects.length > 1)
@@ -332,10 +332,9 @@ class _Failure extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Column(
     children: [
-      Center(child: WaxSealBadge(level: state.snapshot?.riskLevel ?? RiskLevel.unknown)),
-      const SizedBox(height: 16),
-      OrnateFrame(
-        child: Text(message(state), key: const Key('analysis-failure'), textAlign: TextAlign.center),
+      VerdictFrame(
+        level: state.snapshot?.riskLevel ?? RiskLevel.unknown,
+        paragraphs: [DropCapParagraph(message(state), key: const Key('analysis-failure'))],
       ),
       const SizedBox(height: 8),
       const Text('No result does not mean the link is trustworthy.', textAlign: TextAlign.center),

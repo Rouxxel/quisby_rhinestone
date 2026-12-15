@@ -198,20 +198,20 @@ class _QuickCheckReport extends ConsumerWidget {
       children: [
         const StaticTierBanner(),
         const SizedBox(height: 12),
-        Center(child: WaxSealBadge(level: riskLevel)),
-        const SizedBox(height: 12),
-        Text(
-          [
-            if (riskScore != null) 'Risk score $riskScore/100',
-            if (confidence != null) 'Confidence: $confidence',
-          ].join(' · '),
-          textAlign: TextAlign.center,
-          style: theme.textTheme.titleMedium,
+        VerdictFrame(
+          level: riskLevel,
+          paragraphs: [
+            if (riskScore != null || confidence != null)
+              DropCapParagraph(
+                [
+                  if (riskScore != null) 'Risk score $riskScore/100',
+                  if (confidence != null) 'Confidence: $confidence',
+                ].join(' · '),
+                style: theme.textTheme.titleMedium,
+              ),
+            if (summary != null) DropCapParagraph(summary, style: theme.textTheme.bodyLarge),
+          ],
         ),
-        if (summary != null) ...[
-          const SizedBox(height: 12),
-          OrnateFrame(child: Text(summary, style: theme.textTheme.bodyLarge)),
-        ],
         const SizedBox(height: 12),
         _Section(title: 'Final destination', children: [SelectableText(finalUrl ?? 'Not reached')]),
         if (redirects.length > 1)
@@ -335,10 +335,9 @@ class _QuickCheckFailure extends StatelessWidget {
       const SizedBox(height: 12),
       const StaticTierBanner(),
       const SizedBox(height: 12),
-      const Center(child: WaxSealBadge(level: RiskLevel.unknown)),
-      const SizedBox(height: 16),
-      OrnateFrame(
-        child: Text(message(state), key: const Key('quick-check-failure'), textAlign: TextAlign.center),
+      VerdictFrame(
+        level: RiskLevel.unknown,
+        paragraphs: [DropCapParagraph(message(state), key: const Key('quick-check-failure'))],
       ),
       const SizedBox(height: 8),
       const Text('No result does not mean the link is trustworthy.', textAlign: TextAlign.center),

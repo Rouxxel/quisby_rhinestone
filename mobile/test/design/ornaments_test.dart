@@ -173,4 +173,101 @@ void main() {
       });
     }
   });
+
+  group('DropCapText', () {
+    const cap = Key('cap');
+    const long =
+        'No major warning signs were found by static inspection. This is weaker evidence than a full sandbox '
+        'analysis: attackers can hide their behavior from non-browser clients, and no JavaScript was run. '
+        'Stay careful with personal information.';
+
+    Future<void> pumpDropCap(WidgetTester tester, List<DropCapParagraph> paragraphs, {double width = 320}) async {
+      tester.view.physicalSize = Size(width, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(
+        themed(
+          Align(
+            alignment: Alignment.topLeft,
+            child: DropCapText(
+              cap: const ColoredBox(key: cap, color: Colors.black),
+              capSize: const Size.square(96),
+              paragraphs: paragraphs,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    List<Text> texts(WidgetTester tester) =>
+        tester.widgetList<Text>(find.descendant(of: find.byType(DropCapText), matching: find.byType(Text))).toList();
+
+    testWidgets('short text sits entirely beside the cap', (tester) async {
+      await pumpDropCap(tester, const [DropCapParagraph('Risk score 50/100', key: Key('first'))]);
+      final capRect = tester.getRect(find.byKey(cap));
+      final text = tester.getRect(find.byKey(const Key('first')));
+      expect(texts(tester), hasLength(1));
+      expect(text.left, greaterThan(capRect.right));
+      expect(text.top, capRect.top);
+    });
+
+    testWidgets('long text starts beside the cap and continues at full width below it', (tester) async {
+      await pumpDropCap(tester, const [DropCapParagraph(long, key: Key('first'))]);
+      final capRect = tester.getRect(find.byKey(cap));
+      final parts = texts(tester);
+      expect(parts, hasLength(2));
+      expect(parts.first.key, const Key('first'));
+      expect('${parts.first.data} ${parts.last.data}', long);
+      final head = tester.getRect(find.byWidget(parts.first));
+      final tail = tester.getRect(find.byWidget(parts.last));
+      expect(head.left, greaterThan(capRect.right));
+      expect(tail.left, capRect.left);
+      expect(tail.top, greaterThanOrEqualTo(capRect.bottom));
+    });
+
+    testWidgets('paragraphs after the cap is filled go below it whole', (tester) async {
+      await pumpDropCap(tester, const [
+        DropCapParagraph(long),
+        DropCapParagraph('A later paragraph.', key: Key('later')),
+      ]);
+      final capRect = tester.getRect(find.byKey(cap));
+      final later = tester.getRect(find.byKey(const Key('later')));
+      expect(later.left, capRect.left);
+      expect(later.top, greaterThan(capRect.bottom));
+    });
+
+    testWidgets('too narrow to read beside the cap, all text starts below it', (tester) async {
+      await pumpDropCap(tester, const [DropCapParagraph(long, key: Key('first'))], width: 200);
+      final capRect = tester.getRect(find.byKey(cap));
+      final text = tester.getRect(find.byKey(const Key('first')));
+      expect(texts(tester), hasLength(1));
+      expect(text.left, capRect.left);
+      expect(text.top, greaterThanOrEqualTo(capRect.bottom));
+    });
+
+    for (final dark in [false, true]) {
+      testWidgets('VerdictFrame lays out at 2x text scale without overflow (dark: $dark)', (tester) async {
+        tester.view.physicalSize = const Size(360, 1400);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        await tester.pumpWidget(
+          themed(
+            const SingleChildScrollView(
+              child: VerdictFrame(
+                level: RiskLevel.noMajorIndicators,
+                paragraphs: [DropCapParagraph('Risk score 10/100 · Confidence: medium'), DropCapParagraph(long)],
+              ),
+            ),
+            dark: dark,
+            textScale: 2,
+            disableAnimations: true,
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+        expect(find.bySemanticsLabel('Verdict: No major warning signs'), findsOneWidget);
+      });
+    }
+  });
 }

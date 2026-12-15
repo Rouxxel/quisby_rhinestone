@@ -133,15 +133,59 @@ class _SealPainter extends CustomPainter {
       i == 0 ? edge.moveTo(point.dx, point.dy) : edge.lineTo(point.dx, point.dy);
     }
     edge.close();
+    final bounds = Rect.fromCircle(center: center, radius: radius);
     canvas
-      ..drawShadow(edge, shadow, 3, false)
+      ..drawShadow(edge, shadow, 4, false)
+      // Domed body, lit from the upper left
       ..drawPath(
         edge,
         Paint()
           ..shader = RadialGradient(
-            colors: [Color.lerp(wax, Colors.white, 0.18)!, wax, Color.lerp(wax, Colors.black, 0.25)!],
-            stops: const [0, 0.7, 1],
-          ).createShader(Rect.fromCircle(center: center, radius: radius)),
+            center: const Alignment(-0.3, -0.35),
+            radius: 0.95,
+            colors: [Color.lerp(wax, Colors.white, 0.22)!, wax, Color.lerp(wax, Colors.black, 0.35)!],
+            stops: const [0, 0.55, 1],
+          ).createShader(bounds),
+      );
+
+    // Gloss stays on the raised rim, outside the engraving, so the lettering keeps its contrast
+    final rim = Path.combine(
+      PathOperation.difference,
+      edge,
+      Path()..addOval(Rect.fromCircle(center: center, radius: radius * 0.72)),
+    );
+    final crescent = Path.combine(
+      PathOperation.difference,
+      Path()..addOval(Rect.fromCircle(center: center, radius: radius * 0.64)),
+      Path()..addOval(Rect.fromCircle(center: center + Offset(radius * 0.05, radius * 0.1), radius: radius * 0.64)),
+    );
+    final glint = center + Offset(-radius * 0.56, -radius * 0.56);
+    canvas
+      ..drawPath(
+        rim,
+        Paint()
+          ..shader = LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [
+              Colors.white.withValues(alpha: 0.5),
+              Colors.white.withValues(alpha: 0),
+              Colors.black.withValues(alpha: 0.22),
+            ],
+            stops: const [0, 0.5, 1],
+          ).createShader(bounds),
+      )
+      ..drawPath(
+        edge,
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = radius * 0.025
+          ..shader = LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [Colors.white.withValues(alpha: 0.7), Colors.white.withValues(alpha: 0)],
+            stops: const [0, 0.6],
+          ).createShader(bounds),
       )
       // Pressed inner ring
       ..drawCircle(
@@ -159,6 +203,24 @@ class _SealPainter extends CustomPainter {
           ..style = PaintingStyle.stroke
           ..strokeWidth = radius * 0.015
           ..color = Color.lerp(wax, Colors.white, 0.3)!,
+      )
+      // Thin sheen along the top of the pressed face
+      ..drawPath(
+        crescent,
+        Paint()
+          ..shader = LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.center,
+            colors: [Colors.white.withValues(alpha: 0.28), Colors.white.withValues(alpha: 0)],
+          ).createShader(bounds),
+      )
+      // Specular glint on the rim
+      ..drawCircle(
+        glint,
+        radius * 0.14,
+        Paint()
+          ..shader = RadialGradient(colors: [Colors.white.withValues(alpha: 0.9), Colors.white.withValues(alpha: 0)])
+              .createShader(Rect.fromCircle(center: glint, radius: radius * 0.14)),
       );
   }
 

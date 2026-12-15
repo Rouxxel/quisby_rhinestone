@@ -195,36 +195,26 @@ class HistoryDetailScreen extends ConsumerWidget {
                 ],
                 if (report != null) ...[
                   const SizedBox(height: 12),
-                  Center(child: WaxSealBadge(level: RiskLevel.fromApi(report.report['riskLevel'] as String?))),
-                  const SizedBox(height: 8),
-                  OrnateFrame(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          'Historical copy captured ${format.format(report.capturedAt.toLocal())}. '
-                          'This is not a live result; the link may have changed since.',
-                          key: const Key('historical-report-label'),
-                          style: theme.textTheme.bodySmall,
+                  VerdictFrame(
+                    level: RiskLevel.fromApi(report.report['riskLevel'] as String?),
+                    paragraphs: [
+                      DropCapParagraph(
+                        'Historical copy captured ${format.format(report.capturedAt.toLocal())}. '
+                        'This is not a live result; the link may have changed since.',
+                        key: const Key('historical-report-label'),
+                        style: theme.textTheme.bodySmall,
+                      ),
+                      if (report.report['staticInspection'] == true)
+                        const DropCapParagraph(
+                          'Static inspection — no JavaScript was run. Weaker evidence than a sandbox analysis.',
+                          key: Key('static-inspection-label'),
                         ),
-                        if (report.report['staticInspection'] == true) ...[
-                          const SizedBox(height: 8),
-                          const Text(
-                            'Static inspection — no JavaScript was run. Weaker evidence than a sandbox analysis.',
-                            key: Key('static-inspection-label'),
-                          ),
-                        ],
-                        if (report.report['summary'] != null) ...[
-                          const SizedBox(height: 8),
-                          Text(report.report['summary']! as String),
-                        ],
-                        if (report.screenshotPath != null &&
-                            artifacts.fileFor(report.screenshotPath!).existsSync()) ...[
-                          const SizedBox(height: 8),
-                          Image.file(artifacts.fileFor(report.screenshotPath!), semanticLabel: 'Page screenshot'),
-                        ],
-                      ],
-                    ),
+                      if (report.report['summary'] != null) DropCapParagraph(report.report['summary']! as String),
+                    ],
+                    footer: [
+                      if (report.screenshotPath != null && artifacts.fileFor(report.screenshotPath!).existsSync())
+                        Image.file(artifacts.fileFor(report.screenshotPath!), semanticLabel: 'Page screenshot'),
+                    ],
                   ),
                 ],
                 const SizedBox(height: 12),
