@@ -158,10 +158,12 @@ class HistoryDetailScreen extends ConsumerWidget {
                   Center(
                     child: FractionallySizedBox(
                       widthFactor: 0.9,
-                      child: Image.file(
-                        artifacts.fileFor(entry.snapshotPath!),
-                        fit: BoxFit.contain,
-                        semanticLabel: 'Saved QR code',
+                      child: GildedPictureFrame(
+                        child: Image.file(
+                          artifacts.fileFor(entry.snapshotPath!),
+                          fit: BoxFit.contain,
+                          semanticLabel: 'Saved QR code',
+                        ),
                       ),
                     ),
                   ),

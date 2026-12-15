@@ -270,4 +270,35 @@ void main() {
       });
     }
   });
+
+  group('GildedPictureFrame', () {
+    for (final dark in [false, true]) {
+      testWidgets('frames its picture inside the moulding and keeps its semantics (dark: $dark)', (tester) async {
+        await tester.pumpWidget(
+          themed(
+            Center(
+              child: SizedBox(
+                width: 300,
+                child: GildedPictureFrame(
+                  child: Semantics(
+                    label: 'Saved QR code',
+                    image: true,
+                    child: const SizedBox(key: Key('picture'), height: 200),
+                  ),
+                ),
+              ),
+            ),
+            dark: dark,
+          ),
+        );
+        expect(tester.takeException(), isNull);
+        expect(find.bySemanticsLabel('Saved QR code'), findsOneWidget);
+        final frame = tester.getRect(find.byType(GildedPictureFrame));
+        final picture = tester.getRect(find.byKey(const Key('picture')));
+        const inset = 26 * 1.22;
+        expect(picture.left - frame.left, closeTo(inset, 0.01));
+        expect(frame.bottom - picture.bottom, closeTo(inset, 0.01));
+      });
+    }
+  });
 }
