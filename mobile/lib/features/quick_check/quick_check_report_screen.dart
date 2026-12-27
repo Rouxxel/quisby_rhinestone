@@ -12,31 +12,50 @@ import 'package:quisby_rhinestone/features/analysis/analysis_controller.dart';
 import 'package:quisby_rhinestone/features/analysis/analysis_report_screen.dart'
     show GildedHourglass, ensureRemoteDisclosure;
 import 'package:quisby_rhinestone/features/analysis/indicator_catalog.dart';
+import 'package:quisby_rhinestone/features/quick_check/hostname_spoof.dart';
 import 'package:quisby_rhinestone/features/quick_check/quick_check_controller.dart';
 import 'package:quisby_rhinestone/features/quick_check/quick_check_service.dart';
+import 'package:quisby_rhinestone/features/quick_check/static_indicators.dart';
+import 'package:quisby_rhinestone/features/quick_check/url_policy.dart';
 
-/// Shows what the quick check exposes; returns `true` once the user agrees.
-Future<bool> ensureQuickCheckDisclosure(BuildContext context, WidgetRef ref) async {
+/// Explains the direct connection and asks for separate consent for a lookalike.
+Future<bool> ensureQuickCheckDisclosure(BuildContext context, WidgetRef ref, String url) async {
   final settings = await ref.read(localSettingsProvider.future);
-  if (settings.quickCheckDisclosureAccepted) {
-    return true;
-  }
   if (!context.mounted) {
     return false;
+  }
+
+  final needsDisclosure = !settings.quickCheckDisclosureAccepted;
+  final finding = _inspectScannedHostname(url);
+  final warning = finding?.assessment.evidence == HostnameSpoofEvidence.mixedScriptLookalike ? finding : null;
+  if (!needsDisclosure && warning == null) {
+    return true;
   }
   final accepted = await showDialog<bool>(
     context: context,
     builder: (context) => AlertDialog(
-      title: const Text('Check this link on this device?'),
-      content: const SingleChildScrollView(
-        child: Text(
-          'The quick check visits the link directly from your phone with a plain web client and inspects it '
-          'statically. No JavaScript is run, no page is rendered, nothing is downloaded beyond the page itself.\n\n'
-          'Because the connection comes from your phone, the website sees your IP address — unlike the remote '
-          'sandbox, where it would see the analysis service instead.\n\n'
-          'Website names may be checked against threat-intelligence lists if you configure a key.\n\n'
-          'Static inspection can miss attacks that only appear when a page is executed. A clean result is '
-          'weaker evidence than a sandbox report; it never guarantees that a link is trustworthy.',
+      title: Text(warning == null ? 'Check this link on this device?' : 'Check this lookalike hostname?'),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            if (warning != null) ...[_HostnameEvidence(finding: warning), const SizedBox(height: 12)],
+            if (needsDisclosure)
+              const Text(
+                'The quick check visits the link directly from your phone with a plain web client and inspects it '
+                'statically. No JavaScript is run, no page is rendered, nothing is downloaded beyond the page itself.\n\n'
+                'Because the connection comes from your phone, the website sees your IP address — unlike the remote '
+                'sandbox, where it would see the analysis service instead.\n\n'
+                'Website names may be checked against threat-intelligence lists if you configure a key.\n\n'
+                'Static inspection can miss attacks that only appear when a page is executed. A clean result is '
+                'weaker evidence than a sandbox report; it never guarantees that a link is trustworthy.',
+              )
+            else
+              const Text(
+                'Quick Check connects directly from your phone and shares its IP address with the destination.',
+              ),
+          ],
         ),
       ),
       actions: [
@@ -49,11 +68,22 @@ Future<bool> ensureQuickCheckDisclosure(BuildContext context, WidgetRef ref) asy
       ],
     ),
   );
-  if (accepted != true) {
+  if (accepted != true || !context.mounted) {
     return false;
   }
-  await ref.read(localSettingsProvider.notifier).save(settings.copyWith(quickCheckDisclosureAccepted: true));
+  if (needsDisclosure) {
+    await ref.read(localSettingsProvider.notifier).save(settings.copyWith(quickCheckDisclosureAccepted: true));
+  }
   return true;
+}
+
+QuickCheckHostnameFinding? _inspectScannedHostname(String url) {
+  try {
+    return inspectQuickCheckHostname(normalizeUrl(url).host);
+  } on UrlPolicyException {
+    // The inspection service handles policy refusals.
+    return null;
+  }
 }
 
 /// Progress and result screen for one on-device static quick-check.
@@ -178,6 +208,7 @@ class _QuickCheckReport extends ConsumerWidget {
     final riskScore = report['riskScore'] as int?;
     final confidence = report['confidence'] as String?;
     final summary = report['summary'] as String?;
+    final hostnameFindings = _reportHostnameFindings(report['hostnameFindings']);
     final finalUrl = report['finalUrl'] as String?;
     final tls = report['tls'] is Map ? (report['tls']! as Map).cast<String, Object?>() : null;
     final redirects = report['redirects'] is List
@@ -214,6 +245,7 @@ class _QuickCheckReport extends ConsumerWidget {
         ),
         const SizedBox(height: 12),
         _Section(title: 'Final destination', children: [SelectableText(finalUrl ?? 'Not reached')]),
+        if (hostnameFindings.isNotEmpty) _HostnameEvidenceSection(findings: hostnameFindings),
         if (redirects.length > 1)
           _Section(
             title: 'Redirect chain',
@@ -304,6 +336,88 @@ class _Section extends StatelessWidget {
   );
 }
 
+List<QuickCheckHostnameFinding> _reportHostnameFindings(Object? entries) {
+  if (entries is! List) {
+    return const [];
+  }
+  final findings = <QuickCheckHostnameFinding>[];
+  for (final entry in entries) {
+    if (entry case {
+      'asciiDisplay': final String ascii,
+      'unicodeDisplay': final String unicode,
+      'evidence': final String evidenceName,
+    }) {
+      final evidence = HostnameSpoofEvidence.values.where((value) => value.name == evidenceName).firstOrNull;
+      final sequence = entry['redirectSequence'];
+      if (evidence == null ||
+          evidence == HostnameSpoofEvidence.ascii ||
+          (sequence != null && (sequence is! int || sequence < 1))) {
+        continue;
+      }
+      findings.add(
+        QuickCheckHostnameFinding(
+          assessment: HostnameSpoofAssessment(asciiDisplay: ascii, unicodeDisplay: unicode, evidence: evidence),
+          redirectSequence: sequence as int?,
+        ),
+      );
+    }
+  }
+  return findings;
+}
+
+class _HostnameEvidenceSection extends StatelessWidget {
+  const new({required this.findings});
+
+  final List<QuickCheckHostnameFinding> findings;
+
+  @override
+  Widget build(BuildContext context) => _Section(
+    title: 'Hostname evidence',
+    children: [
+      for (final finding in findings)
+        Padding(
+          padding: const EdgeInsets.symmetric(vertical: 6),
+          child: _HostnameEvidence(finding: finding),
+        ),
+    ],
+  );
+}
+
+class _HostnameEvidence extends StatelessWidget {
+  const new({required this.finding});
+
+  final QuickCheckHostnameFinding finding;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final assessment = finding.assessment;
+    final sequence = finding.redirectSequence;
+    final description = switch (assessment.evidence) {
+      HostnameSpoofEvidence.mixedScriptLookalike =>
+        'Warning: This hostname mixes Latin and Cyrillic characters that look alike.',
+      HostnameSpoofEvidence.wholeScriptLookalike =>
+        'Information: This Cyrillic hostname may resemble a Latin-script name.',
+      HostnameSpoofEvidence.ascii ||
+      HostnameSpoofEvidence.internationalized => 'Information: Internationalized hostname.',
+    };
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(sequence == null ? 'Scanned hostname' : 'Redirect hop $sequence', style: theme.textTheme.titleSmall),
+        const SizedBox(height: 4),
+        Text(description, style: theme.textTheme.bodyMedium),
+        const SizedBox(height: 8),
+        const Text('Unicode hostname'),
+        SelectableText(assessment.unicodeDisplay, textDirection: TextDirection.ltr),
+        const SizedBox(height: 4),
+        const Text('ASCII hostname'),
+        SelectableText(assessment.asciiDisplay, textDirection: TextDirection.ltr),
+      ],
+    );
+  }
+}
+
 class _QuickCheckFailure extends StatelessWidget {
   const new({required this.state, required this.onRetry});
 
@@ -342,6 +456,8 @@ class _QuickCheckFailure extends StatelessWidget {
       const SizedBox(height: 8),
       const Text('No result does not mean the link is trustworthy.', textAlign: TextAlign.center),
       const SizedBox(height: 16),
+      if (state.failure?.hostnameFindings case final findings? when findings.isNotEmpty)
+        _HostnameEvidenceSection(findings: findings),
       Center(
         child: GiltButton(label: 'Try again', icon: Icons.refresh, onPressed: onRetry),
       ),
