@@ -2,11 +2,12 @@
 /// require executing JavaScript. Detection is regex-based evidence gathering —
 /// the HTML is never parsed into a DOM, never rendered, never executed.
 ///
-/// Indicators use the same codes, severity ordering, and message templates as
-/// the backend so both tiers render and score identically.
+/// Shared indicators use the backend's catalog. Hostname lookalike evidence
+/// is specific to Quick Check.
 library;
 
 import 'package:quisby_rhinestone/features/analysis/indicator_catalog.dart';
+import 'package:quisby_rhinestone/features/quick_check/hostname_spoof.dart';
 import 'package:quisby_rhinestone/features/quick_check/static_fetcher.dart';
 import 'package:quisby_rhinestone/features/quick_check/url_policy.dart';
 
@@ -19,6 +20,38 @@ class StaticIndicator {
   final String message;
 
   Map<String, Object?> toJson() => {'code': code, 'severity': severity, 'message': message};
+}
+
+/// Only mixed-script lookalikes contribute to Quick Check's risk score.
+const hostnameLookalikeCode = 'hostname_lookalike';
+
+/// Display evidence for the input hostname or one observed redirect hop.
+class QuickCheckHostnameFinding {
+  const new({required this.assessment, this.redirectSequence});
+
+  final HostnameSpoofAssessment assessment;
+
+  /// Null identifies the scanned input. Other values match [RedirectHop.sequence].
+  final int? redirectSequence;
+
+  Map<String, Object?> toJson() => {
+    'asciiDisplay': assessment.asciiDisplay,
+    'unicodeDisplay': assessment.unicodeDisplay,
+    'evidence': assessment.evidence.name,
+    if (redirectSequence != null) 'redirectSequence': redirectSequence,
+  };
+}
+
+/// Examines a normalized DNS hostname without changing its network destination.
+QuickCheckHostnameFinding? inspectQuickCheckHostname(String host, {int? redirectSequence}) {
+  if (host.isEmpty || _isIpLiteral(host)) {
+    return null;
+  }
+  final assessment = assessHostname(host);
+  if (assessment == null || assessment.evidence == HostnameSpoofEvidence.ascii) {
+    return null;
+  }
+  return QuickCheckHostnameFinding(assessment: assessment, redirectSequence: redirectSequence);
 }
 
 const _severityOrder = {'high': 0, 'medium': 1, 'low': 2, 'info': 3};
@@ -56,6 +89,7 @@ List<StaticIndicator> deriveStaticIndicators({
   required String inputUrl,
   required FetchEvidence evidence,
   required IndicatorCatalog catalog,
+  List<QuickCheckHostnameFinding> hostnameFindings = const [],
 }) {
   final found = <StaticIndicator>[];
 
@@ -136,9 +170,17 @@ List<StaticIndicator> deriveStaticIndicators({
   if (chainHosts.any(_isIpLiteral)) {
     add('ip_address_host');
   }
-  final punycode = chainHosts.where((host) => host.split('.').any((label) => label.startsWith('xn--'))).firstOrNull;
-  if (punycode != null) {
-    add('punycode_domain', {'host': punycode});
+  final lookalike = hostnameFindings
+      .where((finding) => finding.assessment.evidence == HostnameSpoofEvidence.mixedScriptLookalike)
+      .firstOrNull;
+  if (lookalike != null) {
+    found.add(
+      StaticIndicator(
+        code: hostnameLookalikeCode,
+        severity: 'low',
+        message: 'The hostname ${lookalike.assessment.asciiDisplay} mixes Latin and Cyrillic lookalike characters.',
+      ),
+    );
   }
   final deep = chainHosts.where((host) => !_isIpLiteral(host) && host.split('.').length >= 5).firstOrNull;
   if (deep != null) {

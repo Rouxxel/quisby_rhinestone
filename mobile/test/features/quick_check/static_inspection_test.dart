@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:quisby_rhinestone/features/analysis/indicator_catalog.dart';
+import 'package:quisby_rhinestone/features/quick_check/hostname_spoof.dart';
 import 'package:quisby_rhinestone/features/quick_check/quick_check_service.dart';
 import 'package:quisby_rhinestone/features/quick_check/static_fetcher.dart';
 import 'package:quisby_rhinestone/features/quick_check/static_indicators.dart';
@@ -52,6 +53,23 @@ DestinationPolicy testPolicy(int port) => DestinationPolicy(
   blockedHostnames: const {},
   blockedHostnameSuffixes: const {},
 );
+
+/// Supplies observed evidence without sending requests to the fixture hostnames.
+class ScriptedStaticFetcher extends StaticFetcher {
+  new(this.evidence);
+
+  final FetchEvidence evidence;
+  String? requestedUrl;
+
+  @override
+  Future<FetchEvidence> fetch(String rawUrl) async {
+    requestedUrl = rawUrl;
+    return evidence;
+  }
+
+  @override
+  Future<FetchEvidence> withTls(FetchEvidence evidence) async => evidence;
+}
 
 void main() {
   late TestServer testServer;
@@ -318,6 +336,140 @@ void main() {
     test('static no-indicators summary discloses the tier weakness', () {
       final assessment = assessStaticRisk(indicators: [], threatIntelChecked: true, pageLoaded: true);
       expect(assessment.summary, contains('non-browser'));
+    });
+  });
+
+  group('Quick Check hostname evidence', () {
+    const mixedHost = 'c\u0430t.example';
+    const wholeScriptHost = '\u0441\u043e\u0440.example';
+    const ordinaryIdn = 'caf\u00e9.example';
+    const inputUrl = 'https://input.example/start';
+    const finalUrl = 'https://destination.example/end';
+
+    String ascii(String hostname) => assessHostname(hostname)!.asciiDisplay;
+
+    Future<Map<String, Object?>> inspectRedirects(List<String> hosts) async {
+      final fetcher = ScriptedStaticFetcher(
+        FetchEvidence(
+          hops: [
+            const RedirectHop(sequence: 0, url: inputUrl),
+            for (final (index, host) in hosts.indexed) RedirectHop(sequence: index + 1, url: 'https://$host/next'),
+            RedirectHop(sequence: hosts.length + 1, url: finalUrl),
+          ],
+          finalUrl: finalUrl,
+          finalStatus: 200,
+          html: '<input type="password">',
+        ),
+      );
+      final outcome = await QuickCheckService(fetcher: fetcher, catalog: catalog).inspect(inputUrl);
+      expect(fetcher.requestedUrl, inputUrl);
+      return (outcome as QuickCheckReport).report;
+    }
+
+    test('attributes a redirect-only warning to its hop but scores repeated warnings once', () async {
+      final host = ascii(mixedHost);
+      final baseline = await inspectRedirects(['first.example', 'second.example']);
+      final single = await inspectRedirects(['first.example', host]);
+      final repeated = await inspectRedirects([host, host]);
+      final warning = {'asciiDisplay': host, 'unicodeDisplay': mixedHost, 'evidence': 'mixedScriptLookalike'};
+
+      expect(single['hostnameFindings'], [
+        {...warning, 'redirectSequence': 2},
+      ]);
+      expect(repeated['hostnameFindings'], [
+        {...warning, 'redirectSequence': 1},
+        {...warning, 'redirectSequence': 2},
+      ]);
+      expect(single['riskScore'], (baseline['riskScore']! as int) + 10);
+      expect(repeated['riskScore'], single['riskScore']);
+      final indicators = (repeated['indicators']! as List<Object?>).cast<Map<String, Object?>>();
+      expect(indicators.where((indicator) => indicator['code'] == hostnameLookalikeCode), hasLength(1));
+    });
+
+    test('ordinary IDNs and whole-script resemblance are display evidence with zero lookalike points', () async {
+      final baseline = await inspectRedirects(['first.example', 'second.example']);
+      final report = await inspectRedirects([ascii(ordinaryIdn), ascii(wholeScriptHost)]);
+
+      expect(baseline, isNot(contains('hostnameFindings')));
+      expect(report['hostnameFindings'], [
+        {
+          'asciiDisplay': ascii(ordinaryIdn),
+          'unicodeDisplay': ordinaryIdn,
+          'evidence': 'internationalized',
+          'redirectSequence': 1,
+        },
+        {
+          'asciiDisplay': ascii(wholeScriptHost),
+          'unicodeDisplay': wholeScriptHost,
+          'evidence': 'wholeScriptLookalike',
+          'redirectSequence': 2,
+        },
+      ]);
+      expect(report['riskScore'], baseline['riskScore']);
+    });
+
+    test('Unicode in the path or query is not hostname evidence', () async {
+      const url = 'https://input.example/c\u0430t?search=c\u0430t.example';
+      final fetcher = ScriptedStaticFetcher(
+        const FetchEvidence(
+          hops: [RedirectHop(sequence: 0, url: url)],
+          finalUrl: url,
+          finalStatus: 200,
+        ),
+      );
+      final outcome = await QuickCheckService(fetcher: fetcher, catalog: catalog).inspect(url);
+
+      expect(fetcher.requestedUrl, url);
+      expect((outcome as QuickCheckReport).report, isNot(contains('hostnameFindings')));
+    });
+
+    test('keeps input and redirect findings after a transport failure', () async {
+      final host = ascii(mixedHost);
+      final redirectHost = ascii(wholeScriptHost);
+      final fetcher = ScriptedStaticFetcher(
+        FetchEvidence(
+          hops: [
+            RedirectHop(sequence: 0, url: 'https://$host/start'),
+            RedirectHop(sequence: 1, url: 'https://$redirectHost/next'),
+          ],
+          error: 'TimeoutException',
+        ),
+      );
+      final outcome = await QuickCheckService(fetcher: fetcher, catalog: catalog).inspect('https://$mixedHost/start');
+      final failure = outcome as QuickCheckFailure;
+
+      expect(fetcher.requestedUrl, 'https://$host/start');
+      expect(failure.kind, QuickCheckFailureKind.timeout);
+      expect(failure.hostnameFindings.map((finding) => finding.toJson()), [
+        {'asciiDisplay': host, 'unicodeDisplay': mixedHost, 'evidence': 'mixedScriptLookalike'},
+        {
+          'asciiDisplay': redirectHost,
+          'unicodeDisplay': wholeScriptHost,
+          'evidence': 'wholeScriptLookalike',
+          'redirectSequence': 1,
+        },
+      ]);
+    });
+
+    test('keeps the scanned hostname finding if DNS resolution fails before a request', () async {
+      String? resolvedHost;
+      final fetcher = StaticFetcher(
+        resolver: (host) async {
+          resolvedHost = host;
+          return [];
+        },
+        clientFactory: () {
+          fail('An unresolved destination must not create an HTTP client.');
+        },
+      );
+      final outcome = await QuickCheckService(fetcher: fetcher, catalog: catalog).inspect('https://$mixedHost/start');
+      final failure = outcome as QuickCheckFailure;
+
+      expect(resolvedHost, ascii(mixedHost));
+      expect(failure.kind, QuickCheckFailureKind.offline);
+      expect(failure.detail, UrlRejectionCode.destinationUnresolvable.name);
+      expect(failure.hostnameFindings.single.assessment.unicodeDisplay, mixedHost);
+      expect(failure.hostnameFindings.single.redirectSequence, isNull);
     });
   });
 
