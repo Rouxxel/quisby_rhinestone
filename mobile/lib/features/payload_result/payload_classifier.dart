@@ -67,14 +67,18 @@ abstract final class PayloadClassifier {
   static List<String> _embeddedUrls(String text) => _embeddedUrl.allMatches(text).map((m) => m.group(0)!).toList();
 
   static QrPayload _url(String raw, String text) {
-    final uri = Uri.tryParse(text);
-    if (uri == null || uri.host.isEmpty) {
+    final destination = UrlHeuristics.parseWebUrl(text);
+    if (destination == null) {
       return UnknownPayload(raw, reason: UnknownReason.malformed);
     }
     return UrlPayload(
       raw,
-      uri: uri,
-      warnings: UrlHeuristics.evaluate(uri, rawLength: text.length),
+      uri: destination.uri,
+      warnings: UrlHeuristics.evaluate(
+        destination.uri,
+        rawLength: text.length,
+        unicodeSource: destination.unicodeSource,
+      ),
     );
   }
 

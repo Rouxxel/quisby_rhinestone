@@ -1,12 +1,20 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:quisby_rhinestone/app/router.dart';
 import 'package:quisby_rhinestone/core/external_actions.dart';
+import 'package:quisby_rhinestone/data/local_settings.dart';
 import 'package:quisby_rhinestone/design/theme.dart';
+import 'package:quisby_rhinestone/features/analysis/analysis_controller.dart';
 import 'package:quisby_rhinestone/features/payload_result/payload_classifier.dart';
 import 'package:quisby_rhinestone/features/payload_result/payload_result_screen.dart';
 import 'package:quisby_rhinestone/features/payload_result/redaction.dart';
+import 'package:quisby_rhinestone/features/quick_check/quick_check_controller.dart';
 import 'package:quisby_rhinestone/features/scanner/scan_result.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:shared_preferences_platform_interface/in_memory_shared_preferences_async.dart';
+import 'package:shared_preferences_platform_interface/shared_preferences_async_platform_interface.dart';
 
 class RecordingLauncher implements ExternalLauncher {
   final opened = <Uri>[];
@@ -27,29 +35,108 @@ Future<RecordingLauncher> _show(WidgetTester tester, String raw) async {
   tester.view.physicalSize = const Size(800, 2400);
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
+  final result = ScanResult(
+    payload: PayloadClassifier.classify(raw),
+    scannedAt: DateTime.utc(2026, 11, 30),
+    source: ScanSource.camera,
+  );
+  final router = GoRouter(
+    routes: [
+      GoRoute(
+        path: '/',
+        builder: (context, state) => PayloadResultScreen(result: result),
+      ),
+      GoRoute(
+        path: AppRoutes.quickCheck,
+        builder: (context, state) => _CapturedDestination((state.extra! as QuickCheckRequest).url),
+      ),
+      GoRoute(
+        path: AppRoutes.analysis,
+        builder: (context, state) => _CapturedDestination((state.extra! as AnalysisRequest).url),
+      ),
+    ],
+  );
+  addTearDown(router.dispose);
   await tester.pumpWidget(
     ProviderScope(
       overrides: [externalLauncherProvider.overrideWithValue(launcher)],
-      child: MaterialApp(
-        theme: VictorianTheme.light(),
-        home: PayloadResultScreen(
-          result: ScanResult(
-            payload: PayloadClassifier.classify(raw),
-            scannedAt: DateTime.utc(2026, 11, 30),
-            source: ScanSource.camera,
-          ),
-        ),
-      ),
+      child: MaterialApp.router(theme: VictorianTheme.light(), routerConfig: router),
     ),
   );
   await tester.pumpAndSettle();
   return launcher;
 }
 
+class _CapturedDestination extends StatelessWidget {
+  const new(this.url);
+
+  final String url;
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    body: Column(
+      children: [
+        Text('Requested URL: $url'),
+        TextButton(onPressed: () => context.pop(), child: const Text('Back to scan')),
+      ],
+    ),
+  );
+}
+
 Finder _inDialog(String label) =>
     find.descendant(of: find.byType(AlertDialog), matching: find.widgetWithText(FilledButton, label));
 
 void main() {
+  setUp(() {
+    SharedPreferencesAsyncPlatform.instance = InMemorySharedPreferencesAsync.empty();
+  });
+
+  testWidgets('web handoff and both analysis routes use the displayed canonical destination', (tester) async {
+    const canonical = 'https://xn--caf-dma.example/menu?q=ok';
+    await tester.runAsync(
+      () =>
+          LocalSettingsStore(SharedPreferencesAsync())
+              .save(const LocalSettings(quickCheckDisclosureAccepted: true, remoteDisclosureAccepted: true)),
+    );
+    final launcher = await _show(tester, 'HTTPS://Café.Example:443/menu?q=ok');
+    expect(find.text(canonical), findsOneWidget);
+
+    for (final label in ['Quick check', 'Analyze in sandbox']) {
+      await tester.tap(find.text(label));
+      await tester.pumpAndSettle();
+      expect(find.text('Requested URL: $canonical'), findsOneWidget);
+      await tester.tap(find.text('Back to scan'));
+      await tester.pumpAndSettle();
+    }
+
+    await tester.tap(find.text('Open in browser'));
+    await tester.pumpAndSettle();
+    expect(launcher.opened, isEmpty);
+    await tester.tap(_inDialog('Open'));
+    await tester.pumpAndSettle();
+    expect(launcher.opened, [Uri.parse(canonical)]);
+  });
+
+  testWidgets('unsafe authority and userinfo cannot be launched or analyzed', (tester) async {
+    for (final raw in [
+      'https://invalid host:fixture-secret@website.example/menu',
+      'https://fixture-user:fixture-secret@website.example/menu',
+    ]) {
+      final launcher = await _show(tester, raw);
+      for (final label in ['Open in browser', 'Quick check', 'Analyze in sandbox']) {
+        expect(find.text(label), findsNothing);
+      }
+      expect(find.textContaining('fixture-secret'), findsNothing);
+      expect(find.textContaining('fixture-user'), findsNothing);
+      expect(launcher.opened, isEmpty);
+      if (find.text('Copy').evaluate().isNotEmpty) {
+        await tester.tap(find.text('Copy'));
+        await tester.pump();
+        expect(launcher.copied, ['https://website.example/menu']);
+      }
+    }
+  });
+
   testWidgets('showing a result never launches anything', (tester) async {
     for (final raw in ['https://example.com', 'tel:+441234', 'geo:1,2', 'whatsapp://send', 'bitcoin:bc1q']) {
       final launcher = await _show(tester, raw);

@@ -108,7 +108,15 @@ class _PayloadResultScreenState extends ConsumerState<PayloadResultScreen> {
   String _secret(String? value) => _revealed ? (value ?? '') : Redaction.secret(value);
 
   List<(String, String)> _details() => switch (_payload) {
-    final UrlPayload p => [('Address', _revealed ? p.raw.trim() : Redaction.url(p.uri)), ('Website', p.uri.host)],
+    final UrlPayload p => [
+      (
+        'Address',
+        p.uri.userInfo.isNotEmpty
+            ? Redaction.url(p.uri.replace(userInfo: ''))
+            : (_revealed ? p.raw.trim() : Redaction.url(p.uri)),
+      ),
+      ('Website', p.uri.host),
+    ],
     final DeepLinkPayload p => [('App scheme', p.scheme), ('Link', p.raw.trim())],
     final WifiPayload p => [
       ('Network name', p.ssid),
@@ -147,7 +155,12 @@ class _PayloadResultScreenState extends ConsumerState<PayloadResultScreen> {
     final TextPayload p => [('Text', p.raw), for (final url in p.embeddedUrls) ('Contains link', url)],
     final UnknownPayload p => [
       ('Why', _unknownReason(p.reason)),
-      if (p.reason != UnknownReason.oversized) ('Content', p.raw) else ('Content', '${p.raw.substring(0, 200)}…'),
+      if (UrlHeuristics.mayContainWebUserinfo(p.raw))
+        ('Content', 'Hidden because this web address may contain credentials.')
+      else if (p.reason != UnknownReason.oversized)
+        ('Content', p.raw)
+      else
+        ('Content', '${p.raw.substring(0, 200)}…'),
     ],
   };
 
@@ -195,13 +208,19 @@ class _PayloadResultScreenState extends ConsumerState<PayloadResultScreen> {
   }
 
   List<Widget> _actions() {
+    final webUri = switch (_payload) {
+      final UrlPayload p => UrlHeuristics.webActionUri(p.uri),
+      _ => null,
+    };
     final copyText = switch (_payload) {
+      final UrlPayload p when p.uri.userInfo.isNotEmpty => Redaction.url(p.uri.replace(userInfo: '')),
+      final UnknownPayload p when UrlHeuristics.mayContainWebUserinfo(p.raw) => null,
       final WifiPayload p => p.password,
       final PaymentPayload p => p.address,
       _ => _payload.raw.trim(),
     };
     final open = switch (_payload) {
-      final UrlPayload p => ('Open in browser', p.uri, 'The link will open in your browser.'),
+      UrlPayload() => ('Open in browser', webUri, 'The link will open in your browser.'),
       final DeepLinkPayload p => (
         'Open app',
         Uri.tryParse(p.raw.trim()),
@@ -230,9 +249,9 @@ class _PayloadResultScreenState extends ConsumerState<PayloadResultScreen> {
       _ => null,
     };
     return [
-      if (_payload case final UrlPayload url) ...[
-        GiltButton(label: 'Quick check', icon: Icons.bolt, onPressed: () => _quickCheck(url)),
-        GiltButton(label: 'Analyze in sandbox', icon: Icons.travel_explore, onPressed: () => _analyze(url)),
+      if (webUri != null) ...[
+        GiltButton(label: 'Quick check', icon: Icons.bolt, onPressed: () => _quickCheck(webUri)),
+        GiltButton(label: 'Analyze in sandbox', icon: Icons.travel_explore, onPressed: () => _analyze(webUri)),
       ],
       if (open != null && open.$2 != null)
         if (_payload is UrlPayload)
@@ -272,24 +291,25 @@ class _PayloadResultScreenState extends ConsumerState<PayloadResultScreen> {
   }
 
   /// The quick check is always user-initiated and preceded by its disclosure.
-  Future<void> _quickCheck(UrlPayload url) async {
-    if (!await ensureQuickCheckDisclosure(context, ref, url.raw) || !mounted) {
+  Future<void> _quickCheck(Uri uri) async {
+    final destination = uri.toString();
+    if (!await ensureQuickCheckDisclosure(context, ref, destination) || !mounted) {
       return;
     }
     await context.push(
       AppRoutes.quickCheck,
-      extra: QuickCheckRequest(url: url.raw.trim(), scanEntryId: widget.result.entryId),
+      extra: QuickCheckRequest(url: destination, scanEntryId: widget.result.entryId),
     );
   }
 
   /// Remote analysis is always user-initiated and preceded by the disclosure.
-  Future<void> _analyze(UrlPayload url) async {
+  Future<void> _analyze(Uri uri) async {
     if (!await ensureRemoteDisclosure(context, ref) || !mounted) {
       return;
     }
     await context.push(
       AppRoutes.analysis,
-      extra: AnalysisRequest(url: url.raw.trim(), scanEntryId: widget.result.entryId),
+      extra: AnalysisRequest(url: uri.toString(), scanEntryId: widget.result.entryId),
     );
   }
 

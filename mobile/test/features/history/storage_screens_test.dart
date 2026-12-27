@@ -1,5 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:quisby_rhinestone/app/app.dart';
 import 'package:quisby_rhinestone/app/router.dart';
@@ -8,9 +9,12 @@ import 'package:quisby_rhinestone/core/providers.dart';
 import 'package:quisby_rhinestone/data/local_settings.dart';
 import 'package:quisby_rhinestone/data/providers.dart';
 import 'package:quisby_rhinestone/data/scan_repository.dart';
+import 'package:quisby_rhinestone/design/theme.dart';
+import 'package:quisby_rhinestone/features/analysis/analysis_controller.dart';
 import 'package:quisby_rhinestone/features/history/history_detail_screen.dart';
 import 'package:quisby_rhinestone/features/history/history_screen.dart';
 import 'package:quisby_rhinestone/features/payload_result/payload.dart';
+import 'package:quisby_rhinestone/features/quick_check/quick_check_controller.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:shared_preferences_platform_interface/in_memory_shared_preferences_async.dart';
 import 'package:shared_preferences_platform_interface/shared_preferences_async_platform_interface.dart';
@@ -27,10 +31,33 @@ void main() {
   });
   tearDown(() => t.dispose());
 
-  Future<void> open(WidgetTester tester, String location) async {
+  Future<void> open(WidgetTester tester, String location, {bool captureActions = false}) async {
     tester.view.physicalSize = const Size(900, 2400);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
+    final GoRouter? router;
+    if (captureActions) {
+      router = GoRouter(
+        initialLocation: location,
+        routes: [
+          GoRoute(
+            path: '/history/:id',
+            builder: (context, state) => HistoryDetailScreen(entryId: state.pathParameters['id']!),
+          ),
+          GoRoute(
+            path: AppRoutes.quickCheck,
+            builder: (context, state) => _CapturedDestination((state.extra! as QuickCheckRequest).url),
+          ),
+          GoRoute(
+            path: AppRoutes.analysis,
+            builder: (context, state) => _CapturedDestination((state.extra! as AnalysisRequest).url),
+          ),
+        ],
+      );
+      addTearDown(router.dispose);
+    } else {
+      router = null;
+    }
     await tester.runAsync(() async {
       await tester.pumpWidget(
         ProviderScope(
@@ -43,7 +70,9 @@ void main() {
             scanRepositoryProvider.overrideWithValue(t.repository),
             storageServiceProvider.overrideWithValue(t.storage),
           ],
-          child: QuisbyRhinestoneApp(initialLocation: location),
+          child: router == null
+              ? QuisbyRhinestoneApp(initialLocation: location)
+              : MaterialApp.router(theme: VictorianTheme.light(), routerConfig: router),
         ),
       );
       await Future<void>.delayed(const Duration(milliseconds: 300));
@@ -178,6 +207,61 @@ void main() {
       expect(find.text('Copy'), findsOneWidget);
       // The actions sit at the top, above the content and everything after it
       expect(tester.getRect(find.text('Copy')).bottom, lessThan(tester.getRect(find.text('Content')).top));
+    });
+
+    testWidgets('history preview and both analysis routes use the same canonical destination', (tester) async {
+      const canonical = 'https://xn--caf-dma.example/menu?q=ok';
+      late String id;
+      await tester.runAsync(() async {
+        await LocalSettingsStore(SharedPreferencesAsync())
+            .save(const LocalSettings(quickCheckDisclosureAccepted: true, remoteDisclosureAccepted: true));
+        id = await t.repository.saveScan(t.scan('https://website.example/menu'));
+        await t.db.update(
+          'scan_entries',
+          {
+            'payload_full': 'HTTPS://Café.Example:443/menu?q=ok',
+            'payload_preview': 'HTTPS://Café.Example:443/menu?q=ok',
+          },
+          where: 'id = ?',
+          whereArgs: [id],
+        );
+      });
+      await open(tester, '/history/$id', captureActions: true);
+      await settle(tester);
+      expect(find.text(canonical), findsOneWidget);
+
+      for (final label in ['Quick check', 'Analyze in sandbox']) {
+        await tester.tap(find.text(label));
+        await settle(tester);
+        expect(find.text('Requested URL: $canonical'), findsOneWidget);
+        await tester.tap(find.text('Back to history'));
+        await settle(tester);
+      }
+    });
+
+    testWidgets('unsafe legacy links cannot open or analyze and do not reveal userinfo', (tester) async {
+      for (final raw in [
+        'https://invalid host:fixture-secret@website.example/menu',
+        'https://fixture-user:fixture-secret@website.example/menu',
+      ]) {
+        late String id;
+        await tester.runAsync(() async {
+          id = await t.repository.saveScan(t.scan('https://website.example/menu'));
+          await t.db.update(
+            'scan_entries',
+            {'payload_full': raw, 'payload_preview': raw},
+            where: 'id = ?',
+            whereArgs: [id],
+          );
+        });
+        await open(tester, '/history/$id');
+        await settle(tester);
+        for (final label in ['Open in browser', 'Quick check', 'Analyze in sandbox']) {
+          expect(find.text(label), findsNothing);
+        }
+        expect(find.textContaining('fixture-secret'), findsNothing);
+        expect(find.textContaining('fixture-user'), findsNothing);
+      }
     });
 
     testWidgets('detail after a static quick check offers only the sandbox escalation', (tester) async {
@@ -317,4 +401,20 @@ void main() {
     expect(id, isNull);
     expect(await tester.runAsync(() => t.repository.count()), 0);
   });
+}
+
+class _CapturedDestination extends StatelessWidget {
+  const new(this.url);
+
+  final String url;
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    body: Column(
+      children: [
+        Text('Requested URL: $url'),
+        TextButton(onPressed: () => context.pop(), child: const Text('Back to history')),
+      ],
+    ),
+  );
 }
