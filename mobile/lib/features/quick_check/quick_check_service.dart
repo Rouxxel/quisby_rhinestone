@@ -7,6 +7,8 @@
 /// both tiers uniformly.
 library;
 
+import 'dart:io';
+
 import 'package:quisby_rhinestone/features/analysis/indicator_catalog.dart';
 import 'package:quisby_rhinestone/features/quick_check/static_fetcher.dart';
 import 'package:quisby_rhinestone/features/quick_check/static_indicators.dart';
@@ -56,10 +58,19 @@ enum QuickCheckFailureKind {
 
 /// Runs one static quick-check.
 class QuickCheckService {
-  new({StaticFetcher? fetcher, this._urlhaus, this._catalog}) : _fetcher = fetcher ?? StaticFetcher();
+  new({
+    StaticFetcher? fetcher,
+    this._urlhausAuthKey = '',
+    HttpClient Function()? urlhausClientFactory,
+    this._urlhausTimeout = const Duration(seconds: 8),
+    this._catalog,
+  }) : _fetcher = fetcher ?? StaticFetcher(),
+       _urlhausClientFactory = urlhausClientFactory ?? HttpClient.new;
 
   final StaticFetcher _fetcher;
-  final UrlhausClient? _urlhaus;
+  final String _urlhausAuthKey;
+  final HttpClient Function() _urlhausClientFactory;
+  final Duration _urlhausTimeout;
   final IndicatorCatalog? _catalog;
 
   /// Inspects [url] statically. The initial URL policy decision is part of the
@@ -149,8 +160,7 @@ class QuickCheckService {
   }
 
   Future<ThreatIntelOutcome> _lookupThreatIntel(List<String> urls) async {
-    final client = _urlhaus;
-    if (client == null) {
+    if (_urlhausAuthKey.isEmpty) {
       return ThreatIntelOutcome.empty;
     }
     final hosts = <String>[];
@@ -167,11 +177,26 @@ class QuickCheckService {
     if (hosts.isEmpty) {
       return ThreatIntelOutcome.empty;
     }
+    HttpClient? transport;
+    var ended = false;
+    final client = UrlhausClient(
+      authKey: _urlhausAuthKey,
+      clientFactory: () {
+        // URLhaus visits hosts sequentially and tries the next one on failure.
+        if (ended) {
+          throw StateError('Quick Check threat-intelligence check has ended');
+        }
+        return transport = _urlhausClientFactory();
+      },
+    );
     try {
-      final matches = await client.lookup(hosts: hosts, urls: urls);
+      final matches = await client.lookup(hosts: hosts, urls: urls).timeout(_urlhausTimeout);
       return ThreatIntelOutcome(matches: matches, sourcesChecked: const ['urlhaus'], sourcesFailed: const []);
     } on Object {
       return const ThreatIntelOutcome(matches: [], sourcesChecked: [], sourcesFailed: ['urlhaus']);
+    } finally {
+      ended = true;
+      transport?.close(force: true);
     }
   }
 

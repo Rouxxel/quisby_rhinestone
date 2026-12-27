@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mocktail/mocktail.dart';
 import 'package:quisby_rhinestone/features/analysis/indicator_catalog.dart';
 import 'package:quisby_rhinestone/features/quick_check/hostname_spoof.dart';
 import 'package:quisby_rhinestone/features/quick_check/quick_check_service.dart';
@@ -70,6 +71,8 @@ class ScriptedStaticFetcher extends StaticFetcher {
   @override
   Future<FetchEvidence> withTls(FetchEvidence evidence) async => evidence;
 }
+
+class MockIntelTransport extends Mock implements HttpClient;
 
 void main() {
   late TestServer testServer;
@@ -153,6 +156,42 @@ void main() {
       final evidence = await smallCap.fetch(url('/big'));
       expect(evidence.byteLimitReached, isTrue);
       expect(evidence.html!.length, lessThanOrEqualTo(4096));
+    });
+
+    test('ends a still-active response at the total fetch deadline and closes its connection', () async {
+      final disconnected = Completer<void>();
+      Timer? chunks;
+      HttpResponse? streamingResponse;
+      addTearDown(() async {
+        chunks?.cancel();
+        await streamingResponse?.close();
+      });
+      testServer.routes['/slow-body'] = (request) {
+        final response = streamingResponse = request.response
+          ..bufferOutput = false
+          ..headers.contentType = ContentType.html;
+        void markDisconnected() {
+          chunks?.cancel();
+          if (!disconnected.isCompleted) {
+            disconnected.complete();
+          }
+        }
+
+        unawaited(response.done.then<void>((_) => markDisconnected(), onError: (Object _) => markDisconnected()));
+        chunks = Timer.periodic(const Duration(milliseconds: 25), (_) => response.write('a'));
+      };
+
+      final fetch = StaticFetcher(
+        policy: testPolicy(port),
+        totalTimeout: const Duration(milliseconds: 400),
+        perHopTimeout: const Duration(seconds: 5),
+      );
+      final evidence = await fetch.fetch(url('/slow-body')).timeout(const Duration(seconds: 2));
+
+      expect(evidence.error, 'timeout');
+      expect(evidence.hops, hasLength(1));
+      expect(evidence.finalUrl, isNull);
+      await disconnected.future.timeout(const Duration(seconds: 2));
     });
 
     test('does not read non-html bodies', () async {
@@ -471,6 +510,48 @@ void main() {
       expect(failure.hostnameFindings.single.assessment.unicodeDisplay, mixedHost);
       expect(failure.hostnameFindings.single.redirectSequence, isNull);
     });
+  });
+
+  test('optional threat intelligence times out, cancels its transport and cannot start another host', () async {
+    final transport = MockIntelTransport();
+    final pending = Completer<HttpClientRequest>();
+    final endpoint = Uri.parse('https://urlhaus-api.abuse.ch/v1/host/');
+    when(() => transport.postUrl(endpoint)).thenAnswer((_) => pending.future);
+    const inputUrl = 'https://first.example/';
+    const finalUrl = 'https://second.example/';
+    final fetcher = ScriptedStaticFetcher(
+      const FetchEvidence(
+        hops: [
+          RedirectHop(sequence: 0, url: inputUrl),
+          RedirectHop(sequence: 1, url: finalUrl),
+        ],
+        finalUrl: finalUrl,
+        finalStatus: 200,
+      ),
+    );
+    var connections = 0;
+    final service = QuickCheckService(
+      fetcher: fetcher,
+      catalog: catalog,
+      urlhausAuthKey: 'fixture-only',
+      urlhausTimeout: const Duration(milliseconds: 80),
+      urlhausClientFactory: () {
+        connections++;
+        return transport;
+      },
+    );
+
+    final outcome = await service.inspect(inputUrl).timeout(const Duration(seconds: 2));
+    expect(outcome, isA<QuickCheckReport>());
+    expect((outcome as QuickCheckReport).report['threatIntel'], {
+      'sourcesChecked': <String>[],
+      'sourcesFailed': ['urlhaus'],
+    });
+    verify(() => transport.close(force: true)).called(1);
+
+    pending.completeError(const SocketException('fixture connection closed'));
+    await Future<void>.delayed(Duration.zero);
+    expect(connections, 1);
   });
 
   group('service integration over a live local server', () {

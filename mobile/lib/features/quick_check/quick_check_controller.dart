@@ -7,13 +7,15 @@ import 'package:quisby_rhinestone/data/providers.dart';
 import 'package:quisby_rhinestone/data/scan_repository.dart';
 import 'package:quisby_rhinestone/features/analysis/indicator_catalog.dart';
 import 'package:quisby_rhinestone/features/quick_check/quick_check_service.dart';
-import 'package:quisby_rhinestone/features/quick_check/threat_intel.dart';
+import 'package:quisby_rhinestone/features/quick_check/static_indicators.dart';
+import 'package:quisby_rhinestone/features/quick_check/url_policy.dart';
 
 /// Builds the service for one inspection; overridable in tests.
 final quickCheckServiceFactoryProvider =
-    Provider<QuickCheckService Function({required IndicatorCatalog catalog, UrlhausClient? urlhaus})>(
+    Provider<QuickCheckService Function({required IndicatorCatalog catalog, required String urlhausAuthKey})>(
       (ref) =>
-          ({required catalog, urlhaus}) => QuickCheckService(urlhaus: urlhaus, catalog: catalog),
+          ({required catalog, required urlhausAuthKey}) =>
+              QuickCheckService(urlhausAuthKey: urlhausAuthKey, catalog: catalog),
     );
 
 /// Input for one quick check: the URL and the local scan entry it belongs to.
@@ -51,6 +53,11 @@ class QuickCheckController extends Notifier<QuickCheckViewState> {
 
   final QuickCheckRequest request;
 
+  static const _setupTimeout = Duration(seconds: 5);
+
+  // A last-resort UI deadline beyond the service's own network-stage budgets.
+  static const _inspectionTimeout = Duration(seconds: 65);
+
   @override
   QuickCheckViewState build() => const QuickCheckViewState();
 
@@ -59,14 +66,10 @@ class QuickCheckController extends Notifier<QuickCheckViewState> {
       return;
     }
     state = const QuickCheckViewState(phase: QuickCheckPhase.running);
-    await _record(ProcessStage.quickCheckRequested, const {});
-
-    final catalog = await ref.read(indicatorCatalogProvider.future);
-    final settings = await ref.read(localSettingsProvider.future);
-    final urlhaus = settings.urlhausAuthKey.isEmpty ? null : UrlhausClient(authKey: settings.urlhausAuthKey);
-    final service = ref.read(quickCheckServiceFactoryProvider)(catalog: catalog, urlhaus: urlhaus);
-
-    final outcome = await service.inspect(request.url);
+    final outcome = await _inspect();
+    if (!ref.mounted) {
+      return;
+    }
     switch (outcome) {
       case QuickCheckFailure(:final kind, :final detail):
         state = QuickCheckViewState(phase: QuickCheckPhase.failed, failure: outcome);
@@ -76,6 +79,35 @@ class QuickCheckController extends Notifier<QuickCheckViewState> {
         await _record(ProcessStage.quickCheckCompleted, {'outcome': 'completed', 'riskLevel': report['riskLevel']});
         await _saveCopy(report);
     }
+  }
+
+  Future<QuickCheckOutcome> _inspect() async {
+    try {
+      final service = await _prepare().timeout(_setupTimeout);
+      return await service.inspect(request.url).timeout(_inspectionTimeout);
+    } on TimeoutException {
+      return _failure(QuickCheckFailureKind.timeout);
+    } on Object catch (error) {
+      debugPrint('Quick Check could not complete: ${error.runtimeType}');
+      return _failure(QuickCheckFailureKind.inconclusive);
+    }
+  }
+
+  Future<QuickCheckService> _prepare() async {
+    await _record(ProcessStage.quickCheckRequested, const {});
+    final catalog = await ref.read(indicatorCatalogProvider.future);
+    final settings = await ref.read(localSettingsProvider.future);
+    return ref.read(quickCheckServiceFactoryProvider)(catalog: catalog, urlhausAuthKey: settings.urlhausAuthKey);
+  }
+
+  QuickCheckFailure _failure(QuickCheckFailureKind kind) {
+    QuickCheckHostnameFinding? finding;
+    try {
+      finding = inspectQuickCheckHostname(normalizeUrl(request.url).host);
+    } on UrlPolicyException {
+      // No valid hostname is available for a local finding.
+    }
+    return QuickCheckFailure(kind, hostnameFindings: [?finding]);
   }
 
   Future<void> retry() async {

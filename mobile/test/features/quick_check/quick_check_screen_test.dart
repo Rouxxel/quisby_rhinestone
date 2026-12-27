@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -16,15 +17,16 @@ import 'package:shared_preferences_platform_interface/shared_preferences_async_p
 
 /// Canned inspections for widget tests: no network is ever touched.
 class FakeQuickCheckService extends QuickCheckService {
-  new(this.outcome, {this.onInspect});
+  new(this.outcome, {this.onInspect, this.inspectOverride});
 
   final QuickCheckOutcome outcome;
   final VoidCallback? onInspect;
+  final Future<QuickCheckOutcome> Function()? inspectOverride;
 
   @override
   Future<QuickCheckOutcome> inspect(String url, {IndicatorCatalog? catalog}) async {
     onInspect?.call();
-    return outcome;
+    return inspectOverride == null ? outcome : await inspectOverride!();
   }
 }
 
@@ -57,11 +59,17 @@ void main() {
   // rootBundle asset in every fresh test scope hangs under flutter_test.
   late final catalog = IndicatorCatalog.fromJson(File('assets/catalog/indicator_catalog.json').readAsStringSync());
 
-  Widget app(QuickCheckOutcome outcome, {Widget? home, VoidCallback? onInspect}) => ProviderScope(
+  Widget app(
+    QuickCheckOutcome outcome, {
+    Widget? home,
+    VoidCallback? onInspect,
+    Future<QuickCheckOutcome> Function()? inspectOverride,
+  }) => ProviderScope(
     overrides: [
       indicatorCatalogProvider.overrideWith((ref) async => catalog),
       quickCheckServiceFactoryProvider.overrideWithValue(
-        ({required catalog, urlhaus}) => FakeQuickCheckService(outcome, onInspect: onInspect),
+        ({required catalog, required urlhausAuthKey}) =>
+            FakeQuickCheckService(outcome, onInspect: onInspect, inspectOverride: inspectOverride),
       ),
     ],
     child: MaterialApp(
@@ -90,6 +98,53 @@ void main() {
     expect(find.textContaining('could not be reached'), findsOneWidget);
     expect(find.text('No result does not mean the link is trustworthy.'), findsOneWidget);
     expect(find.text('Try again'), findsOneWidget);
+  });
+
+  testWidgets('stalled inspection times out and its late result cannot overwrite a retry', (tester) async {
+    final first = Completer<QuickCheckOutcome>();
+    var attempts = 0;
+    await tester.pumpWidget(
+      app(sampleReport(), inspectOverride: () => ++attempts == 1 ? first.future : Future.value(sampleReport())),
+    );
+    await settle(tester, done: () => attempts == 1);
+    expect(attempts, 1);
+
+    await tester.pump(const Duration(seconds: 70));
+    expect(find.byKey(const Key('quick-check-failure')), findsOneWidget);
+    expect(find.textContaining('did not answer in time'), findsOneWidget);
+
+    await tester.tap(find.text('Try again'));
+    await settle(tester, done: () => tester.any(find.byKey(const Key('static-tier-banner'))));
+    expect(attempts, 2);
+    expect(find.byKey(const Key('static-tier-banner')), findsOneWidget);
+
+    first.complete(QuickCheckFailure(QuickCheckFailureKind.offline));
+    await tester.pump();
+    expect(find.byKey(const Key('static-tier-banner')), findsOneWidget);
+    expect(find.byKey(const Key('quick-check-failure')), findsNothing);
+  });
+
+  testWidgets('an inspection exception leaves progress and allows retry', (tester) async {
+    var attempts = 0;
+    await tester.pumpWidget(
+      app(
+        sampleReport(),
+        inspectOverride: () async {
+          if (++attempts == 1) {
+            throw StateError('fixture inspection failure');
+          }
+          return sampleReport();
+        },
+      ),
+    );
+    await settle(tester, done: () => tester.any(find.byKey(const Key('quick-check-failure'))));
+    expect(tester.takeException(), isNull);
+    expect(find.byKey(const Key('quick-check-failure')), findsOneWidget);
+
+    await tester.tap(find.text('Try again'));
+    await settle(tester, done: () => tester.any(find.byKey(const Key('static-tier-banner'))));
+    expect(attempts, 2);
+    expect(find.byKey(const Key('static-tier-banner')), findsOneWidget);
   });
 
   testWidgets('rejected destinations explain the refusal', (tester) async {
