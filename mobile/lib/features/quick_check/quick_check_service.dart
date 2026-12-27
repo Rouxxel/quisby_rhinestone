@@ -7,6 +7,7 @@
 /// both tiers uniformly.
 library;
 
+import 'dart:async';
 import 'dart:io';
 
 import 'package:quisby_rhinestone/features/analysis/indicator_catalog.dart';
@@ -177,27 +178,35 @@ class QuickCheckService {
     if (hosts.isEmpty) {
       return ThreatIntelOutcome.empty;
     }
-    HttpClient? transport;
-    var ended = false;
-    final client = UrlhausClient(
-      authKey: _urlhausAuthKey,
-      clientFactory: () {
-        // URLhaus visits hosts sequentially and tries the next one on failure.
-        if (ended) {
-          throw StateError('Quick Check threat-intelligence check has ended');
-        }
-        return transport = _urlhausClientFactory();
-      },
-    );
-    try {
-      final matches = await client.lookup(hosts: hosts, urls: urls).timeout(_urlhausTimeout);
-      return ThreatIntelOutcome(matches: matches, sourcesChecked: const ['urlhaus'], sourcesFailed: const []);
-    } on Object {
-      return const ThreatIntelOutcome(matches: [], sourcesChecked: [], sourcesFailed: ['urlhaus']);
-    } finally {
-      ended = true;
-      transport?.close(force: true);
+    // Keep answers from hosts that responded before the aggregate deadline.
+    final elapsed = Stopwatch()..start();
+    final matches = <ThreatIntelMatch>[];
+    var answered = false;
+    for (final host in hosts) {
+      final remaining = _urlhausTimeout - elapsed.elapsed;
+      if (remaining <= Duration.zero) {
+        break;
+      }
+
+      HttpClient? transport;
+      final client = UrlhausClient(authKey: _urlhausAuthKey, clientFactory: () => transport = _urlhausClientFactory());
+      try {
+        matches.addAll(await client.lookup(hosts: [host], urls: urls).timeout(remaining));
+        answered = true;
+      } on TimeoutException {
+        break;
+      } on Object {
+        // One unavailable host does not invalidate earlier answers.
+        continue;
+      } finally {
+        transport?.close(force: true);
+      }
     }
+    return ThreatIntelOutcome(
+      matches: matches,
+      sourcesChecked: answered ? const ['urlhaus'] : const [],
+      sourcesFailed: answered ? const [] : const ['urlhaus'],
+    );
   }
 
   static int _severityRank(String severity) => switch (severity) {

@@ -554,6 +554,62 @@ void main() {
     expect(connections, 1);
   });
 
+  test('a later threat-intelligence timeout preserves the earlier host match', () async {
+    const inputUrl = 'https://first.example/';
+    const stalledUrl = 'https://second.example/';
+    const skippedUrl = 'https://third.example/';
+    final serverClient = HttpClient();
+    addTearDown(() => serverClient.close(force: true));
+    testServer.routes['/intel-response'] = (request) => htmlResponse(
+      request,
+      '{"query_status":"ok","urls":[{"url":"$inputUrl","threat":"fixture","url_status":"online"}]}',
+    );
+
+    final endpoint = Uri.parse('https://urlhaus-api.abuse.ch/v1/host/');
+    final firstTransport = MockIntelTransport();
+    when(() => firstTransport.postUrl(endpoint))
+        .thenAnswer((_) => serverClient.postUrl(Uri.parse(url('/intel-response'))));
+    final secondTransport = MockIntelTransport();
+    final pending = Completer<HttpClientRequest>();
+    when(() => secondTransport.postUrl(endpoint)).thenAnswer((_) => pending.future);
+    var connections = 0;
+    final transports = [firstTransport, secondTransport];
+    final service = QuickCheckService(
+      fetcher: ScriptedStaticFetcher(
+        const FetchEvidence(
+          hops: [
+            RedirectHop(sequence: 0, url: inputUrl),
+            RedirectHop(sequence: 1, url: stalledUrl),
+            RedirectHop(sequence: 2, url: skippedUrl),
+          ],
+          finalUrl: skippedUrl,
+          finalStatus: 200,
+        ),
+      ),
+      catalog: catalog,
+      urlhausAuthKey: 'fixture-only',
+      urlhausTimeout: const Duration(milliseconds: 500),
+      urlhausClientFactory: () => transports[connections++],
+    );
+
+    final outcome = await service.inspect(inputUrl).timeout(const Duration(seconds: 2));
+    expect(outcome, isA<QuickCheckReport>());
+    final report = (outcome as QuickCheckReport).report;
+    expect(report['riskLevel'], 'high');
+    expect(
+      (report['indicators']! as List).whereType<Map<String, Object?>>().any((indicator) {
+        return indicator['code'] == 'known_malicious_url';
+      }),
+      isTrue,
+    );
+    expect(connections, 2);
+    verify(() => secondTransport.close(force: true)).called(1);
+
+    pending.completeError(const SocketException('fixture connection closed'));
+    await Future<void>.delayed(Duration.zero);
+    expect(connections, 2);
+  });
+
   group('service integration over a live local server', () {
     test('produces a backend-shaped report', () async {
       testServer.routes['/phish'] = (request) => htmlResponse(
