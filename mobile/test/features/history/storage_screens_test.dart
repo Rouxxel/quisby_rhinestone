@@ -229,6 +229,13 @@ void main() {
       await open(tester, '/history/$id', captureActions: true);
       await settle(tester);
       expect(find.text(canonical), findsOneWidget);
+      expect(find.text('Scheme'), findsOneWidget);
+      expect(find.text('Hostname (ASCII)'), findsOneWidget);
+      expect(find.text('xn--caf-dma.example'), findsOneWidget);
+      expect(find.text('Hostname (Unicode)'), findsOneWidget);
+      expect(find.text('café.example'), findsOneWidget);
+      expect(find.text('Port (explicit)'), findsOneWidget);
+      expect(find.text('443'), findsOneWidget);
 
       for (final label in ['Quick check', 'Analyze in sandbox']) {
         await tester.tap(find.text(label));
@@ -237,6 +244,24 @@ void main() {
         await tester.tap(find.text('Back to history'));
         await settle(tester);
       }
+    });
+
+    testWidgets('history shows the destination of long URLs and escapes hidden characters', (tester) async {
+      final url = 'https://website.example:8443/%E2%81%A7%E2%80%A9/${'a' * 700}';
+      late String id;
+      await tester.runAsync(() async {
+        id = await t.repository.saveScan(t.scan(url));
+      });
+      await open(tester, '/history/$id');
+      await settle(tester);
+
+      expect(find.text('Hostname'), findsOneWidget);
+      expect(find.text('website.example'), findsOneWidget);
+      expect(find.text('Port (explicit)'), findsOneWidget);
+      expect(find.text('8443'), findsOneWidget);
+      expect(find.textContaining('[U+2067][U+2029]'), findsOneWidget);
+      expect(find.text(url), findsNothing);
+      expect(tester.takeException(), isNull);
     });
 
     testWidgets('unsafe legacy links cannot open or analyze and do not reveal userinfo', (tester) async {
@@ -254,13 +279,17 @@ void main() {
             whereArgs: [id],
           );
         });
-        await open(tester, '/history/$id');
+        await open(tester, '/history/$id', captureActions: true);
         await settle(tester);
         for (final label in ['Open in browser', 'Quick check', 'Analyze in sandbox']) {
           expect(find.text(label), findsNothing);
         }
         expect(find.textContaining('fixture-secret'), findsNothing);
         expect(find.textContaining('fixture-user'), findsNothing);
+        if (!raw.contains('invalid host')) {
+          expect(find.text('Hostname'), findsOneWidget);
+          expect(find.text('website.example'), findsOneWidget);
+        }
       }
     });
 

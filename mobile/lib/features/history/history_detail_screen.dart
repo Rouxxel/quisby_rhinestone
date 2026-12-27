@@ -15,6 +15,7 @@ import 'package:quisby_rhinestone/features/analysis/analysis_report_screen.dart'
 import 'package:quisby_rhinestone/features/history/history_screen.dart';
 import 'package:quisby_rhinestone/features/payload_result/confirm_action_dialog.dart';
 import 'package:quisby_rhinestone/features/payload_result/payload.dart';
+import 'package:quisby_rhinestone/features/payload_result/payload_result_screen.dart' show WebDestinationDetails;
 import 'package:quisby_rhinestone/features/payload_result/redaction.dart';
 import 'package:quisby_rhinestone/features/payload_result/url_facts.dart';
 import 'package:quisby_rhinestone/features/payload_result/url_heuristics.dart';
@@ -139,7 +140,8 @@ class HistoryDetailScreen extends ConsumerWidget {
             final entry = detail.entry;
             final report = detail.reportCopy;
             final rawUrl = entry.payloadType == PayloadType.url ? detail.payloadFull : null;
-            final uri = rawUrl == null ? null : UrlHeuristics.parseWebUrl(rawUrl)?.uri;
+            final destination = rawUrl == null ? null : UrlHeuristics.parseWebUrl(rawUrl);
+            final uri = destination?.uri;
             final facts = _urlFactsFor(uri);
             final findingsCount = detail.heuristics.length + facts.length;
             final hasSnapshot = entry.snapshotPath != null && artifacts.fileFor(entry.snapshotPath!).existsSync();
@@ -189,12 +191,20 @@ class HistoryDetailScreen extends ConsumerWidget {
                 const SizedBox(height: 12),
                 CollapsibleFrame(
                   title: 'Content',
-                  initiallyExpanded: findingsCount <= 6,
+                  initiallyExpanded: destination != null || findingsCount <= 6,
                   collapsedHint: findingsCount == 1 ? '1 finding' : '$findingsCount findings',
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      SelectableText(preview, style: theme.textTheme.bodyLarge),
+                      if (destination != null) ...[
+                        WebDestinationDetails(destination: destination),
+                        const SizedBox(height: 8),
+                        Text('Address', style: theme.textTheme.labelMedium),
+                      ],
+                      SelectableText(
+                        entry.payloadType == PayloadType.url ? Redaction.webPreview(preview) : preview,
+                        style: theme.textTheme.bodyLarge,
+                      ),
                       if (entry.sensitive)
                         Text('Secrets such as Wi-Fi passwords are never stored.', style: theme.textTheme.bodySmall),
                       if (findingsCount > 0) ...[

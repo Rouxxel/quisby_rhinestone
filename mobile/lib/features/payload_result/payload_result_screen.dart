@@ -11,6 +11,7 @@ import 'package:quisby_rhinestone/features/payload_result/confirm_action_dialog.
 import 'package:quisby_rhinestone/features/payload_result/payload.dart';
 import 'package:quisby_rhinestone/features/payload_result/redaction.dart';
 import 'package:quisby_rhinestone/features/payload_result/url_heuristics.dart';
+import 'package:quisby_rhinestone/features/quick_check/hostname_spoof.dart';
 import 'package:quisby_rhinestone/features/quick_check/quick_check_controller.dart';
 import 'package:quisby_rhinestone/features/quick_check/quick_check_report_screen.dart';
 import 'package:quisby_rhinestone/features/scanner/scan_result.dart';
@@ -37,6 +38,10 @@ class _PayloadResultScreenState extends ConsumerState<PayloadResultScreen> {
     final theme = Theme.of(context);
     final details = _details();
     final actions = _actions();
+    final destination = switch (_payload) {
+      final UrlPayload p => UrlHeuristics.parseWebUrl(p.raw),
+      _ => null,
+    };
     final actionPanel = actions.isEmpty
         ? null
         : Column(crossAxisAlignment: CrossAxisAlignment.stretch, spacing: 8, children: actions);
@@ -66,6 +71,10 @@ class _PayloadResultScreenState extends ConsumerState<PayloadResultScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
+                  if (destination != null) ...[
+                    WebDestinationDetails(destination: destination),
+                    const SizedBox(height: 8),
+                  ],
                   for (final (label, value) in details) ...[
                     Text(label, style: theme.textTheme.labelMedium),
                     SelectableText(value, style: theme.textTheme.bodyLarge),
@@ -111,11 +120,12 @@ class _PayloadResultScreenState extends ConsumerState<PayloadResultScreen> {
     final UrlPayload p => [
       (
         'Address',
-        p.uri.userInfo.isNotEmpty
-            ? Redaction.url(p.uri.replace(userInfo: ''))
-            : (_revealed ? p.raw.trim() : Redaction.url(p.uri)),
+        Redaction.webPreview(
+          p.uri.userInfo.isNotEmpty
+              ? Redaction.url(p.uri.replace(userInfo: ''))
+              : (_revealed ? p.raw.trim() : Redaction.url(p.uri)),
+        ),
       ),
-      ('Website', p.uri.host),
     ],
     final DeepLinkPayload p => [('App scheme', p.scheme), ('Link', p.raw.trim())],
     final WifiPayload p => [
@@ -158,9 +168,9 @@ class _PayloadResultScreenState extends ConsumerState<PayloadResultScreen> {
       if (UrlHeuristics.mayContainWebUserinfo(p.raw))
         ('Content', 'Hidden because this web address may contain credentials.')
       else if (p.reason != UnknownReason.oversized)
-        ('Content', p.raw)
+        ('Content', Redaction.webPreview(p.raw))
       else
-        ('Content', '${p.raw.substring(0, 200)}…'),
+        ('Content', '${Redaction.webPreview(p.raw.substring(0, 200))}…'),
     ],
   };
 
@@ -318,6 +328,44 @@ class _PayloadResultScreenState extends ConsumerState<PayloadResultScreen> {
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Copied to the clipboard')));
     }
+  }
+}
+
+/// Shows validated authority fields independently of the rest of the URL.
+class WebDestinationDetails extends StatelessWidget {
+  const new({required this.destination, super.key});
+
+  final ParsedWebUrl destination;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final host = destination.uri.host;
+    final rooted = host.endsWith('.');
+    final dnsName = rooted ? host.substring(0, host.length - 1) : host;
+    final unicodeHost = dnsName.split('.').any((label) => label.startsWith('xn--'))
+        ? assessHostname(dnsName)?.unicodeDisplay
+        : null;
+    final fields = [
+      ('Scheme', destination.uri.scheme),
+      (unicodeHost == null ? 'Hostname' : 'Hostname (ASCII)', host),
+      if (unicodeHost != null) ('Hostname (Unicode)', Redaction.webPreview('$unicodeHost${rooted ? '.' : ''}')),
+      if (destination.explicitPort case final port?) ('Port (explicit)', port.toString()),
+    ];
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      spacing: 8,
+      children: [
+        for (final (label, value) in fields)
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(label, style: theme.textTheme.labelMedium),
+              SelectableText(value, textDirection: TextDirection.ltr, style: theme.textTheme.bodyLarge),
+            ],
+          ),
+      ],
+    );
   }
 }
 

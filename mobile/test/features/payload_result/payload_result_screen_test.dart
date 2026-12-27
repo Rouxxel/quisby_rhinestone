@@ -30,9 +30,9 @@ class RecordingLauncher implements ExternalLauncher {
   Future<void> copy(String text) async => copied.add(text);
 }
 
-Future<RecordingLauncher> _show(WidgetTester tester, String raw) async {
+Future<RecordingLauncher> _show(WidgetTester tester, String raw, {Size viewport = const Size(800, 2400)}) async {
   final launcher = RecordingLauncher();
-  tester.view.physicalSize = const Size(800, 2400);
+  tester.view.physicalSize = viewport;
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
   final result = ScanResult(
@@ -100,6 +100,13 @@ void main() {
     );
     final launcher = await _show(tester, 'HTTPS://Café.Example:443/menu?q=ok');
     expect(find.text(canonical), findsOneWidget);
+    expect(find.text('Scheme'), findsOneWidget);
+    expect(find.text('Hostname (ASCII)'), findsOneWidget);
+    expect(find.text('xn--caf-dma.example'), findsOneWidget);
+    expect(find.text('Hostname (Unicode)'), findsOneWidget);
+    expect(find.text('café.example'), findsOneWidget);
+    expect(find.text('Port (explicit)'), findsOneWidget);
+    expect(find.text('443'), findsOneWidget);
 
     for (final label in ['Quick check', 'Analyze in sandbox']) {
       await tester.tap(find.text(label));
@@ -135,6 +142,25 @@ void main() {
         expect(launcher.copied, ['https://website.example/menu']);
       }
     }
+  });
+
+  testWidgets('URL preview exposes hidden characters and preserves RTL host and handoff', (tester) async {
+    const raw = 'https://xn--mgbh0fb.example:8443/menu/%E2%80%AE%E2%80%8B%E2%80%A8%2F';
+    final launcher = await _show(tester, raw, viewport: const Size(390, 844));
+
+    expect(find.text('Hostname (ASCII)'), findsOneWidget);
+    expect(find.text('xn--mgbh0fb.example'), findsOneWidget);
+    expect(find.text('Hostname (Unicode)'), findsOneWidget);
+    expect(find.text('\u0645\u062B\u0627\u0644.example'), findsOneWidget);
+    expect(find.text('8443'), findsOneWidget);
+    expect(find.textContaining('[U+202E][U+200B][U+2028]%2F'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+
+    await tester.tap(find.text('Open in browser'));
+    await tester.pumpAndSettle();
+    await tester.tap(_inDialog('Open'));
+    await tester.pumpAndSettle();
+    expect(launcher.opened, [Uri.parse(raw)]);
   });
 
   testWidgets('showing a result never launches anything', (tester) async {
@@ -237,11 +263,13 @@ void main() {
   });
 
   testWidgets('token parameters are masked until revealed', (tester) async {
-    await _show(tester, 'https://a.test/reset?token=abc123');
+    await _show(tester, 'https://a.test/reset\u2029?token=abc123');
     expect(find.textContaining('abc123'), findsNothing);
+    expect(find.textContaining('[U+2029]'), findsOneWidget);
     await tester.tap(find.text('Reveal sensitive details'));
     await tester.pump();
     expect(find.textContaining('abc123'), findsOneWidget);
+    expect(find.textContaining('[U+2029]'), findsOneWidget);
   });
 
   testWidgets('phone, SMS, email, and map actions build the expected URIs after confirmation', (tester) async {
