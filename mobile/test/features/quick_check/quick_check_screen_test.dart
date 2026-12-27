@@ -3,23 +3,29 @@ import 'dart:io';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:quisby_rhinestone/data/providers.dart';
 import 'package:quisby_rhinestone/design/ornaments/ornaments.dart';
 import 'package:quisby_rhinestone/design/theme.dart';
 import 'package:quisby_rhinestone/features/analysis/indicator_catalog.dart';
 import 'package:quisby_rhinestone/features/quick_check/quick_check_controller.dart';
 import 'package:quisby_rhinestone/features/quick_check/quick_check_report_screen.dart';
 import 'package:quisby_rhinestone/features/quick_check/quick_check_service.dart';
+import 'package:quisby_rhinestone/features/quick_check/static_indicators.dart';
 import 'package:shared_preferences_platform_interface/in_memory_shared_preferences_async.dart';
 import 'package:shared_preferences_platform_interface/shared_preferences_async_platform_interface.dart';
 
 /// Canned inspections for widget tests: no network is ever touched.
 class FakeQuickCheckService extends QuickCheckService {
-  new(this.outcome);
+  new(this.outcome, {this.onInspect});
 
   final QuickCheckOutcome outcome;
+  final VoidCallback? onInspect;
 
   @override
-  Future<QuickCheckOutcome> inspect(String url, {IndicatorCatalog? catalog}) async => outcome;
+  Future<QuickCheckOutcome> inspect(String url, {IndicatorCatalog? catalog}) async {
+    onInspect?.call();
+    return outcome;
+  }
 }
 
 QuickCheckReport sampleReport() => QuickCheckReport({
@@ -51,16 +57,16 @@ void main() {
   // rootBundle asset in every fresh test scope hangs under flutter_test.
   late final catalog = IndicatorCatalog.fromJson(File('assets/catalog/indicator_catalog.json').readAsStringSync());
 
-  Widget app(QuickCheckOutcome outcome) => ProviderScope(
+  Widget app(QuickCheckOutcome outcome, {Widget? home, VoidCallback? onInspect}) => ProviderScope(
     overrides: [
       indicatorCatalogProvider.overrideWith((ref) async => catalog),
       quickCheckServiceFactoryProvider.overrideWithValue(
-        ({required catalog, urlhaus}) => FakeQuickCheckService(outcome),
+        ({required catalog, urlhaus}) => FakeQuickCheckService(outcome, onInspect: onInspect),
       ),
     ],
     child: MaterialApp(
       theme: VictorianTheme.light(),
-      home: const QuickCheckReportScreen(request: QuickCheckRequest(url: 'https://example.com/')),
+      home: home ?? const QuickCheckReportScreen(request: QuickCheckRequest(url: 'https://example.com/')),
     ),
   );
 
@@ -113,6 +119,84 @@ void main() {
     expect(find.text('What the page looked like'), findsNothing);
   });
 
+  testWidgets('completed reports label validated hostname forms and their redirect hop', (tester) async {
+    const ascii = 'xn--e1afmkfd.example';
+    const unicode = '\u043f\u0440\u0438\u043c\u0435\u0440.example';
+    final report = sampleReport();
+    report.report['hostnameFindings'] = [
+      {'asciiDisplay': ascii, 'unicodeDisplay': unicode, 'evidence': 'internationalized', 'redirectSequence': 1},
+      {'asciiDisplay': 'unknown.example', 'unicodeDisplay': 'unknown.example', 'evidence': 'futureValue'},
+    ];
+    await tester.pumpWidget(app(report));
+    await settle(tester, done: () => tester.any(find.text('Hostname evidence')));
+
+    expect(find.text('Redirect hop 1'), findsOneWidget);
+    expect(find.text('Information: Internationalized hostname.'), findsOneWidget);
+    expect(find.text('Unicode hostname'), findsOneWidget);
+    expect(find.text('ASCII hostname'), findsOneWidget);
+    expect(find.byWidgetPredicate((widget) => widget is SelectableText && widget.data == unicode), findsOneWidget);
+    expect(find.byWidgetPredicate((widget) => widget is SelectableText && widget.data == ascii), findsOneWidget);
+    expect(find.text('unknown.example'), findsNothing);
+  });
+
+  testWidgets('failed checks keep the warning from the scanned hostname', (tester) async {
+    final finding = inspectQuickCheckHostname('xn--exmple-4nf.example')!;
+    await tester.pumpWidget(app(QuickCheckFailure(QuickCheckFailureKind.offline, hostnameFindings: [finding])));
+    await settle(tester, done: () => tester.any(find.text('Hostname evidence')));
+
+    expect(find.text('Scanned hostname'), findsOneWidget);
+    expect(find.textContaining('Warning: This hostname mixes Latin and Cyrillic'), findsOneWidget);
+    expect(find.text('ASCII hostname'), findsOneWidget);
+    expect(find.text('Unicode hostname'), findsOneWidget);
+  });
+
+  testWidgets('lookalike confirmation is required before a fetch after disclosure acceptance', (tester) async {
+    const url = 'https://xn--exmple-4nf.example/';
+    var fetches = 0;
+    await tester.pumpWidget(
+      app(
+        QuickCheckFailure(QuickCheckFailureKind.offline),
+        onInspect: () => fetches++,
+        home: Consumer(
+          builder: (context, ref, _) => Scaffold(
+            body: GiltButton(
+              label: 'go',
+              onPressed: () async {
+                final notifier = ref.read(localSettingsProvider.notifier);
+                final settings = await ref.read(localSettingsProvider.future);
+                await notifier.save(settings.copyWith(quickCheckDisclosureAccepted: true));
+                if (context.mounted && await ensureQuickCheckDisclosure(context, ref, url) && context.mounted) {
+                  await Navigator.of(context).push<void>(
+                    MaterialPageRoute(
+                      builder: (_) => const QuickCheckReportScreen(request: QuickCheckRequest(url: url)),
+                    ),
+                  );
+                }
+              },
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('go'));
+    await tester.pumpAndSettle();
+    expect(find.text('Check this lookalike hostname?'), findsOneWidget);
+    expect(find.text('ASCII hostname'), findsOneWidget);
+    expect(fetches, 0);
+
+    await tester.tap(find.text('Not now'));
+    await tester.pumpAndSettle();
+    expect(find.text('Check this lookalike hostname?'), findsNothing);
+    expect(fetches, 0);
+
+    await tester.tap(find.text('go'));
+    await tester.pumpAndSettle();
+    expect(find.text('Check this lookalike hostname?'), findsOneWidget);
+    await tester.tap(find.text('Check'));
+    await settle(tester, done: () => fetches == 1);
+    expect(fetches, 1);
+  });
+
   testWidgets('disclosure explains the IP exposure before the first check', (tester) async {
     Future<bool>? agreed;
     await tester.pumpWidget(
@@ -121,7 +205,10 @@ void main() {
           theme: VictorianTheme.light(),
           home: Consumer(
             builder: (context, ref, _) => Scaffold(
-              body: GiltButton(label: 'go', onPressed: () => agreed = ensureQuickCheckDisclosure(context, ref)),
+              body: GiltButton(
+                label: 'go',
+                onPressed: () => agreed = ensureQuickCheckDisclosure(context, ref, 'https://example.com/'),
+              ),
             ),
           ),
         ),

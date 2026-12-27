@@ -273,7 +273,7 @@ class _PayloadResultScreenState extends ConsumerState<PayloadResultScreen> {
 
   /// The quick check is always user-initiated and preceded by its disclosure.
   Future<void> _quickCheck(UrlPayload url) async {
-    if (!await ensureQuickCheckDisclosure(context, ref) || !mounted) {
+    if (!await ensureQuickCheckDisclosure(context, ref, url.raw) || !mounted) {
       return;
     }
     await context.push(

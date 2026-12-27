@@ -320,7 +320,7 @@ class _UrlActions extends ConsumerWidget {
   }
 
   Future<void> _quickCheck(BuildContext context, WidgetRef ref) async {
-    if (!await ensureQuickCheckDisclosure(context, ref) || !context.mounted) {
+    if (!await ensureQuickCheckDisclosure(context, ref, url) || !context.mounted) {
       return;
     }
     await context.push(
