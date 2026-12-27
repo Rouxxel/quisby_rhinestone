@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:quisby_rhinestone/app/router.dart';
 import 'package:quisby_rhinestone/core/external_actions.dart';
 import 'package:quisby_rhinestone/core/risk_level.dart';
+import 'package:quisby_rhinestone/data/payload_codec.dart';
 import 'package:quisby_rhinestone/data/providers.dart';
 import 'package:quisby_rhinestone/data/scan_repository.dart';
 import 'package:quisby_rhinestone/design/ornaments/ornaments.dart';
@@ -14,6 +15,7 @@ import 'package:quisby_rhinestone/features/analysis/analysis_report_screen.dart'
 import 'package:quisby_rhinestone/features/history/history_screen.dart';
 import 'package:quisby_rhinestone/features/payload_result/confirm_action_dialog.dart';
 import 'package:quisby_rhinestone/features/payload_result/payload.dart';
+import 'package:quisby_rhinestone/features/payload_result/redaction.dart';
 import 'package:quisby_rhinestone/features/payload_result/url_facts.dart';
 import 'package:quisby_rhinestone/features/payload_result/url_heuristics.dart';
 import 'package:quisby_rhinestone/features/quick_check/quick_check_controller.dart';
@@ -26,15 +28,7 @@ TextStyle _sectionTitleStyle(ThemeData theme) => (theme.textTheme.titleMedium ??
 
 /// Facts extracted offline from the stored URL, or empty when it is not a link
 /// or the full payload was never kept.
-List<UrlFact> urlFactsFor(HistoryDetail detail) {
-  if (detail.entry.payloadType != PayloadType.url) {
-    return const [];
-  }
-  final raw = detail.payloadFull;
-  if (raw == null) {
-    return const [];
-  }
-  final uri = Uri.tryParse(raw.trim());
+List<UrlFact> _urlFactsFor(Uri? uri) {
   if (uri == null) {
     return const [];
   }
@@ -144,12 +138,29 @@ class HistoryDetailScreen extends ConsumerWidget {
             }
             final entry = detail.entry;
             final report = detail.reportCopy;
-            final facts = urlFactsFor(detail);
+            final rawUrl = entry.payloadType == PayloadType.url ? detail.payloadFull : null;
+            final uri = rawUrl == null ? null : UrlHeuristics.parseWebUrl(rawUrl)?.uri;
+            final facts = _urlFactsFor(uri);
             final findingsCount = detail.heuristics.length + facts.length;
             final hasSnapshot = entry.snapshotPath != null && artifacts.fileFor(entry.snapshotPath!).existsSync();
-            final actions = entry.payloadType == PayloadType.url && detail.payloadFull != null
-                ? _UrlActions(url: detail.payloadFull!, entryId: entry.id, report: report)
-                : null;
+            final unsafeLegacy = uri == null && rawUrl != null && rawUrl.contains('@');
+            final redactedUrl = uri == null ? null : Redaction.url(uri.replace(userInfo: ''));
+            final preview = switch (redactedUrl) {
+              final String text when text.length > PayloadCodec.maxPreviewLength =>
+                '${text.substring(0, PayloadCodec.maxPreviewLength)}…',
+              final String text => text,
+              null when unsafeLegacy => 'Hidden because this web address may contain credentials.',
+              null => entry.preview,
+            };
+            final copyText = unsafeLegacy ? null : (uri != null && uri.userInfo.isNotEmpty ? redactedUrl : rawUrl);
+            final actions = copyText == null
+                ? null
+                : _UrlActions(
+                    destination: UrlHeuristics.webActionUri(uri),
+                    copyText: copyText,
+                    entryId: entry.id,
+                    report: report,
+                  );
             return ListView(
               padding: const EdgeInsets.all(16),
               children: [
@@ -183,7 +194,7 @@ class HistoryDetailScreen extends ConsumerWidget {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      SelectableText(entry.preview, style: theme.textTheme.bodyLarge),
+                      SelectableText(preview, style: theme.textTheme.bodyLarge),
                       if (entry.sensitive)
                         Text('Secrets such as Wi-Fi passwords are never stored.', style: theme.textTheme.bodySmall),
                       if (findingsCount > 0) ...[
@@ -287,9 +298,10 @@ class HistoryDetailScreen extends ConsumerWidget {
 /// report of that tier exists yet (a static quick check can still be
 /// escalated to the sandbox), mirroring the live-scan flow.
 class _UrlActions extends ConsumerWidget {
-  const new({required this.url, required this.entryId, required this.report});
+  const new({required this.destination, required this.copyText, required this.entryId, required this.report});
 
-  final String url;
+  final Uri? destination;
+  final String copyText;
   final String entryId;
   final ReportCopy? report;
 
@@ -297,20 +309,23 @@ class _UrlActions extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final uri = Uri.tryParse(url.trim());
+    final uri = destination;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (report == null) ...[
-          GiltButton(label: 'Quick check', icon: Icons.bolt, onPressed: () => _quickCheck(context, ref)),
-          const SizedBox(height: 8),
-          GiltButton(label: 'Analyze in sandbox', icon: Icons.travel_explore, onPressed: () => _analyze(context, ref)),
-          const SizedBox(height: 8),
-        ] else if (_staticOnly) ...[
-          GiltButton(label: 'Analyze in sandbox', icon: Icons.travel_explore, onPressed: () => _analyze(context, ref)),
-          const SizedBox(height: 8),
-        ],
         if (uri != null) ...[
+          if (report == null) ...[
+            GiltButton(label: 'Quick check', icon: Icons.bolt, onPressed: () => _quickCheck(context, ref, uri)),
+            const SizedBox(height: 8),
+          ],
+          if (report == null || _staticOnly) ...[
+            GiltButton(
+              label: 'Analyze in sandbox',
+              icon: Icons.travel_explore,
+              onPressed: () => _analyze(context, ref, uri),
+            ),
+            const SizedBox(height: 8),
+          ],
           EngravedButton(label: 'Open in browser', icon: Icons.open_in_new, onPressed: () => _open(context, ref, uri)),
           const SizedBox(height: 8),
         ],
@@ -319,23 +334,24 @@ class _UrlActions extends ConsumerWidget {
     );
   }
 
-  Future<void> _quickCheck(BuildContext context, WidgetRef ref) async {
-    if (!await ensureQuickCheckDisclosure(context, ref, url) || !context.mounted) {
+  Future<void> _quickCheck(BuildContext context, WidgetRef ref, Uri uri) async {
+    final target = uri.toString();
+    if (!await ensureQuickCheckDisclosure(context, ref, target) || !context.mounted) {
       return;
     }
     await context.push(
       AppRoutes.quickCheck,
-      extra: QuickCheckRequest(url: url.trim(), scanEntryId: entryId),
+      extra: QuickCheckRequest(url: target, scanEntryId: entryId),
     );
   }
 
-  Future<void> _analyze(BuildContext context, WidgetRef ref) async {
+  Future<void> _analyze(BuildContext context, WidgetRef ref, Uri uri) async {
     if (!await ensureRemoteDisclosure(context, ref) || !context.mounted) {
       return;
     }
     await context.push(
       AppRoutes.analysis,
-      extra: AnalysisRequest(url: url.trim(), scanEntryId: entryId),
+      extra: AnalysisRequest(url: uri.toString(), scanEntryId: entryId),
     );
   }
 
@@ -354,7 +370,7 @@ class _UrlActions extends ConsumerWidget {
   }
 
   Future<void> _copy(BuildContext context, WidgetRef ref) async {
-    await ref.read(externalLauncherProvider).copy(url);
+    await ref.read(externalLauncherProvider).copy(copyText);
     if (context.mounted) {
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Copied to the clipboard')));
     }
