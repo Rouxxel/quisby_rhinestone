@@ -7,6 +7,9 @@
 /// both tiers uniformly.
 library;
 
+import 'dart:async';
+import 'dart:io';
+
 import 'package:quisby_rhinestone/features/analysis/indicator_catalog.dart';
 import 'package:quisby_rhinestone/features/quick_check/static_fetcher.dart';
 import 'package:quisby_rhinestone/features/quick_check/static_indicators.dart';
@@ -56,10 +59,19 @@ enum QuickCheckFailureKind {
 
 /// Runs one static quick-check.
 class QuickCheckService {
-  new({StaticFetcher? fetcher, this._urlhaus, this._catalog}) : _fetcher = fetcher ?? StaticFetcher();
+  new({
+    StaticFetcher? fetcher,
+    this._urlhausAuthKey = '',
+    HttpClient Function()? urlhausClientFactory,
+    this._urlhausTimeout = const Duration(seconds: 8),
+    this._catalog,
+  }) : _fetcher = fetcher ?? StaticFetcher(),
+       _urlhausClientFactory = urlhausClientFactory ?? HttpClient.new;
 
   final StaticFetcher _fetcher;
-  final UrlhausClient? _urlhaus;
+  final String _urlhausAuthKey;
+  final HttpClient Function() _urlhausClientFactory;
+  final Duration _urlhausTimeout;
   final IndicatorCatalog? _catalog;
 
   /// Inspects [url] statically. The initial URL policy decision is part of the
@@ -149,8 +161,7 @@ class QuickCheckService {
   }
 
   Future<ThreatIntelOutcome> _lookupThreatIntel(List<String> urls) async {
-    final client = _urlhaus;
-    if (client == null) {
+    if (_urlhausAuthKey.isEmpty) {
       return ThreatIntelOutcome.empty;
     }
     final hosts = <String>[];
@@ -167,12 +178,35 @@ class QuickCheckService {
     if (hosts.isEmpty) {
       return ThreatIntelOutcome.empty;
     }
-    try {
-      final matches = await client.lookup(hosts: hosts, urls: urls);
-      return ThreatIntelOutcome(matches: matches, sourcesChecked: const ['urlhaus'], sourcesFailed: const []);
-    } on Object {
-      return const ThreatIntelOutcome(matches: [], sourcesChecked: [], sourcesFailed: ['urlhaus']);
+    // Keep answers from hosts that responded before the aggregate deadline.
+    final elapsed = Stopwatch()..start();
+    final matches = <ThreatIntelMatch>[];
+    var answered = false;
+    for (final host in hosts) {
+      final remaining = _urlhausTimeout - elapsed.elapsed;
+      if (remaining <= Duration.zero) {
+        break;
+      }
+
+      HttpClient? transport;
+      final client = UrlhausClient(authKey: _urlhausAuthKey, clientFactory: () => transport = _urlhausClientFactory());
+      try {
+        matches.addAll(await client.lookup(hosts: [host], urls: urls).timeout(remaining));
+        answered = true;
+      } on TimeoutException {
+        break;
+      } on Object {
+        // One unavailable host does not invalidate earlier answers.
+        continue;
+      } finally {
+        transport?.close(force: true);
+      }
     }
+    return ThreatIntelOutcome(
+      matches: matches,
+      sourcesChecked: answered ? const ['urlhaus'] : const [],
+      sourcesFailed: answered ? const [] : const ['urlhaus'],
+    );
   }
 
   static int _severityRank(String severity) => switch (severity) {
