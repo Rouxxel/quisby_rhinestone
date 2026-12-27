@@ -11,6 +11,7 @@ import 'package:quisby_rhinestone/app/router.dart';
 import 'package:quisby_rhinestone/data/providers.dart';
 import 'package:quisby_rhinestone/design/ornaments/ornaments.dart';
 import 'package:quisby_rhinestone/design/theme.dart';
+import 'package:quisby_rhinestone/features/payload_result/payload.dart';
 import 'package:quisby_rhinestone/features/payload_result/payload_classifier.dart';
 import 'package:quisby_rhinestone/features/scanner/qr_snapshot.dart';
 import 'package:quisby_rhinestone/features/scanner/scan_deduplicator.dart';
@@ -38,10 +39,12 @@ class _ScannerScreenState extends ConsumerState<ScannerScreen> {
       MobileScannerController(formats: const [BarcodeFormat.qrCode], returnImage: true, autoZoom: true);
   late final ImagePicker _picker = widget.imagePicker ?? ImagePicker();
   final _deduplicator = ScanDeduplicator();
+  final _recentRejection = ScanDeduplicator();
   var _handling = false;
   var _flash = false;
   var _manualMode = false;
   BarcodeCapture? _latestCapture;
+  var _oversizedInView = false;
 
   @override
   void dispose() {
@@ -52,10 +55,13 @@ class _ScannerScreenState extends ConsumerState<ScannerScreen> {
   }
 
   void _onCameraDetect(BarcodeCapture capture) {
-    _latestCapture = capture;
     if (!_manualMode) {
       unawaited(_onDetect(capture, ScanSource.camera));
+      return;
     }
+    final value = capture.barcodes.where((b) => b.rawValue != null).firstOrNull?.rawValue;
+    _oversizedInView = value != null && !PayloadClassifier.isWithinInputLimits(value);
+    _latestCapture = value == null || _oversizedInView ? null : capture;
   }
 
   /// The zoom control's screen edge is a preference: flipping it persists.
@@ -72,9 +78,12 @@ class _ScannerScreenState extends ConsumerState<ScannerScreen> {
 
   /// Manual capture: act on whatever is currently in front of the camera.
   Future<void> _manualScan() async {
+    if (_oversizedInView) {
+      _showScanRejection(UnknownReason.oversized, ScanSource.camera);
+      return;
+    }
     final capture = _latestCapture;
-    final hasCode = capture?.barcodes.any((b) => b.rawValue != null) ?? false;
-    if (capture == null || !hasCode) {
+    if (capture == null) {
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('No QR code in view')));
       return;
     }
@@ -83,8 +92,24 @@ class _ScannerScreenState extends ConsumerState<ScannerScreen> {
   }
 
   Future<void> _onDetect(BarcodeCapture capture, ScanSource source) async {
+    if (_handling) {
+      return;
+    }
     final barcode = capture.barcodes.where((b) => b.rawValue != null).firstOrNull;
-    if (barcode == null || _handling || !_deduplicator.accept(barcode.rawValue!)) {
+    final raw = barcode?.rawValue;
+    if (barcode == null || raw == null) {
+      return;
+    }
+    if (!PayloadClassifier.isWithinInputLimits(raw)) {
+      _showScanRejection(UnknownReason.oversized, source);
+      return;
+    }
+    if (!_deduplicator.accept(raw)) {
+      return;
+    }
+    final payload = PayloadClassifier.classify(raw);
+    if (payload case UnknownPayload(:final reason)) {
+      _showScanRejection(reason, source);
       return;
     }
     _handling = true;
@@ -94,12 +119,7 @@ class _ScannerScreenState extends ConsumerState<ScannerScreen> {
     // The full camera frame is kept only when explicitly enabled; otherwise only the code is cropped
     final fullFrame = (ref.read(localSettingsProvider).value?.fullFrameSnapshots ?? false) && frame != null;
     final snapshot = frame == null ? null : (fullFrame ? frame : await QrSnapshot.crop(frame, barcode.corners));
-    var result = ScanResult(
-      payload: PayloadClassifier.classify(barcode.rawValue!),
-      scannedAt: DateTime.now().toUtc(),
-      source: source,
-      snapshot: snapshot,
-    );
+    var result = ScanResult(payload: payload, scannedAt: DateTime.now().toUtc(), source: source, snapshot: snapshot);
     try {
       result = result.withEntryId(await ref.read(scanArchiveProvider).record(result, fullFrame: fullFrame));
       ref.read(historyRevisionProvider.notifier).bump();
@@ -124,8 +144,18 @@ class _ScannerScreenState extends ConsumerState<ScannerScreen> {
     }
   }
 
+  void _showScanRejection(UnknownReason reason, ScanSource source) {
+    if (source == ScanSource.camera && !_manualMode && !_recentRejection.accept('rejected')) {
+      return;
+    }
+    final message = reason == UnknownReason.oversized ? 'QR code is too large to process' : 'QR code could not be read';
+    ScaffoldMessenger.of(context)
+      ..removeCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(message)));
+  }
+
   Future<void> _scanFromGallery() async {
-    final picked = await _picker.pickImage(source: ImageSource.gallery);
+    final picked = await _picker.pickImage(source: ImageSource.gallery, requestFullMetadata: false);
     if (picked == null || !mounted) {
       return;
     }
@@ -133,7 +163,7 @@ class _ScannerScreenState extends ConsumerState<ScannerScreen> {
     if (!mounted) {
       return;
     }
-    if (capture == null || capture.barcodes.isEmpty) {
+    if (capture == null || !capture.barcodes.any((b) => b.rawValue != null)) {
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('No QR code found in that image')));
       return;
     }
@@ -221,7 +251,11 @@ class _ScannerScreenState extends ConsumerState<ScannerScreen> {
                                 height: 32,
                                 child: Switch(
                                   value: !_manualMode,
-                                  onChanged: (automatic) => setState(() => _manualMode = !automatic),
+                                  onChanged: (automatic) => setState(() {
+                                    _manualMode = !automatic;
+                                    _latestCapture = null;
+                                    _oversizedInView = false;
+                                  }),
                                 ),
                               ),
                               Text(_manualMode ? 'Manual' : 'Auto', style: Theme.of(context).textTheme.labelSmall),

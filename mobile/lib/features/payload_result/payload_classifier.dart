@@ -3,23 +3,59 @@ import 'package:quisby_rhinestone/features/payload_result/url_heuristics.dart';
 
 /// Classifies decoded QR text into a [QrPayload]. Pure and side-effect free.
 abstract final class PayloadClassifier {
-  /// Payloads larger than this are not interpreted (QR codes hold at most ~4 KB).
+  /// Keep the app's existing decoded-text limit, in UTF-16 code units.
   static const maxLength = 4096;
+
+  /// Bound the UTF-8 representation too, without building a byte buffer.
+  /// The extra room accommodates multibyte QR text such as Kanji.
+  static const maxUtf8Bytes = 8192;
 
   static final _controlCharacters = RegExp(r'[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]');
   static final _embeddedUrl = RegExp(r'https?://[^\s<>"]+', caseSensitive: false);
 
+  /// Cheap preflight for callers that compare or retain decoded scan text.
+  static bool isWithinInputLimits(String raw) {
+    if (raw.length > maxLength) {
+      return false;
+    }
+    var bytes = 0;
+    for (final rune in raw.runes) {
+      bytes += switch (rune) {
+        <= 0x7F => 1,
+        <= 0x7FF => 2,
+        <= 0xFFFF => 3,
+        _ => 4,
+      };
+      if (bytes > maxUtf8Bytes) {
+        return false;
+      }
+    }
+    return true;
+  }
+
   static QrPayload classify(String raw) {
+    if (!isWithinInputLimits(raw)) {
+      return UnknownPayload(raw, reason: UnknownReason.oversized);
+    }
     final text = raw.trim();
     if (text.isEmpty) {
       return UnknownPayload(raw, reason: UnknownReason.empty);
     }
-    if (raw.length > maxLength) {
-      return UnknownPayload(raw, reason: UnknownReason.oversized);
-    }
     if (_controlCharacters.hasMatch(raw)) {
       return UnknownPayload(raw, reason: UnknownReason.controlCharacters);
     }
+    try {
+      return _classifyText(raw, text);
+    } on Object catch (error) {
+      // URI decoding can report malformed input as either exception type.
+      if (error is FormatException || error is ArgumentError) {
+        return UnknownPayload(raw, reason: UnknownReason.malformed);
+      }
+      rethrow;
+    }
+  }
+
+  static QrPayload _classifyText(String raw, String text) {
     final upper = text.toUpperCase();
     if (upper.startsWith('WIFI:')) {
       return _wifi(raw, text);
@@ -91,22 +127,30 @@ abstract final class PayloadClassifier {
       final part = buffer.toString();
       buffer.clear();
       final colon = part.indexOf(':');
-      if (colon > 0) {
-        fields.putIfAbsent(part.substring(0, colon).toUpperCase(), () => []).add(part.substring(colon + 1));
+      if (part.isEmpty) {
+        return;
       }
+      if (colon <= 0) {
+        throw const FormatException('Malformed QR field');
+      }
+      fields.putIfAbsent(part.substring(0, colon).toUpperCase(), () => []).add(part.substring(colon + 1));
     }
 
-    for (final char in body.split('')) {
+    for (var i = 0; i < body.length; i++) {
+      final code = body.codeUnitAt(i);
       if (escaped) {
-        buffer.write(char);
+        buffer.writeCharCode(code);
         escaped = false;
-      } else if (char == r'\') {
+      } else if (code == 0x5C) {
         escaped = true;
-      } else if (char == ';') {
+      } else if (code == 0x3B) {
         flush();
       } else {
-        buffer.write(char);
+        buffer.writeCharCode(code);
       }
+    }
+    if (escaped) {
+      throw const FormatException('Unfinished QR field escape');
     }
     flush();
     return fields;
