@@ -266,6 +266,7 @@ void main() {
       expect(detail.reportCopy!.screenshotPath, isNull);
       expect(detail.events.last.detail?['outcome'], 'failed');
       expect(detail.events.last.detail, {'outcome': 'failed'});
+      expect(detail.entry.quickCheckFailed, isTrue);
       expect(t.artifacts.filesOnDisk(), isEmpty);
       expect(credentialReport['inputUrl'], sensitiveUrl);
     });
@@ -293,6 +294,33 @@ void main() {
   });
 
   group('listing', () {
+    test('reads the latest completed Quick Check from stored events after reopening', () async {
+      final failed = await t.repository.saveScan(t.scan('https://failed.test/'));
+      final retried = await t.repository.saveScan(t.scan('https://retried.test/'));
+      final unfinished = await t.repository.saveScan(t.scan('https://unfinished.test/'));
+      final legacy = await t.repository.saveScan(t.scan('https://legacy.test/'));
+      await t.repository.recordEvent(failed, ProcessStage.quickCheckCompleted, detail: {'outcome': 'offline'});
+      await t.repository.recordEvent(failed, ProcessStage.quickCheckRequested);
+      await t.repository.recordEvent(retried, ProcessStage.quickCheckCompleted, detail: {'outcome': 'timeout'});
+      await t.repository.recordEvent(retried, ProcessStage.quickCheckCompleted, detail: {'outcome': 'completed'});
+      await t.repository.recordEvent(unfinished, ProcessStage.quickCheckRequested);
+      await t.db.insert('scan_process_events', {
+        'scan_entry_id': legacy,
+        'stage': ProcessStage.quickCheckCompleted.name,
+        'occurred_at': t.clock.now.millisecondsSinceEpoch,
+        'detail_json': '{invalid legacy JSON',
+      });
+
+      final reopened = await databaseFactoryFfi.openDatabase(
+        t.db.path,
+        options: OpenDatabaseOptions(singleInstance: false),
+      );
+      addTearDown(reopened.close);
+      final entries = await ScanRepository(reopened, t.artifacts).list();
+      expect(entries.where((entry) => entry.quickCheckFailed).map((entry) => entry.id), [failed]);
+      expect(entries.every((entry) => entry.verdict == null), isTrue);
+    });
+
     Future<void> seed() async {
       for (var i = 0; i < 5; i++) {
         await t.repository.saveScan(t.scan('https://site$i.test/', at: t.clock.now.subtract(Duration(days: i))));

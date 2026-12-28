@@ -38,14 +38,14 @@ String payloadTypeLabel(PayloadType type) => switch (type) {
   PayloadType.unknown => 'Unrecognized',
 };
 
-/// Verdict filter choices, including entries that no analysis has completed for.
+/// Verdict filter choices, including entries without a stored verdict.
 enum _VerdictChoice {
   any(null, 'Any verdict'),
   high(RiskLevel.high, 'High risk'),
   suspicious(RiskLevel.suspicious, 'Suspicious'),
   noMajorIndicators(RiskLevel.noMajorIndicators, 'No major warning signs'),
   unknown(RiskLevel.unknown, 'Unknown'),
-  notAnalyzed(null, 'Not analyzed yet');
+  noVerdict(null, 'No verdict yet');
 
   new(this.level, this.label);
 
@@ -86,7 +86,7 @@ class _HistoryScreenState extends ConsumerState<HistoryScreen> {
       final level? => {level},
       null => const <RiskLevel>{},
     },
-    includeNullVerdict: _verdict == _VerdictChoice.notAnalyzed,
+    includeNullVerdict: _verdict == _VerdictChoice.noVerdict,
     since: _range.duration == null ? null : DateTime.now().toUtc().subtract(_range.duration!),
     search: _search.text,
   );
@@ -240,6 +240,7 @@ class _HistoryTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final verdict = entry.verdict;
+    final status = verdict != null ? verdictLabel(verdict) : (entry.quickCheckFailed ? 'Quick Check failed' : null);
     // Custom layout rather than ListTile: a wide verdict chip in `trailing`
     // squeezed the text column into a vertical strip, so the verdict lives at
     // the bottom of the card where its width does not matter.
@@ -286,14 +287,18 @@ class _HistoryTile extends StatelessWidget {
                   ),
                 ],
               ),
-              if (verdict != null) ...[
+              if (status != null) ...[
                 const SizedBox(height: 8),
                 Align(
                   alignment: Alignment.centerRight,
                   child: Chip(
-                    label: Text(verdictLabel(verdict)),
-                    labelStyle: TextStyle(color: theme.riskPalette.onRisk),
-                    backgroundColor: theme.riskPalette.forLevel(verdict),
+                    label: Text(status),
+                    labelStyle: TextStyle(
+                      color: verdict == null ? theme.colorScheme.onSurfaceVariant : theme.riskPalette.onRisk,
+                    ),
+                    backgroundColor: verdict == null
+                        ? theme.colorScheme.surfaceContainerHighest
+                        : theme.riskPalette.forLevel(verdict),
                     visualDensity: VisualDensity.compact,
                   ),
                 ),

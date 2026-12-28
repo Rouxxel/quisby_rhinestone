@@ -71,9 +71,9 @@ class QuickCheckController extends Notifier<QuickCheckViewState> {
       return;
     }
     switch (outcome) {
-      case QuickCheckFailure(:final kind, :final detail):
+      case QuickCheckFailure(:final kind):
         state = QuickCheckViewState(phase: QuickCheckPhase.failed, failure: outcome);
-        await _record(ProcessStage.quickCheckCompleted, {'outcome': kind.name, 'detail': ?detail});
+        await _record(ProcessStage.quickCheckCompleted, {'outcome': kind.name}, refreshHistory: true);
       case QuickCheckReport(:final report):
         state = QuickCheckViewState(phase: QuickCheckPhase.completed, report: report);
         await _record(ProcessStage.quickCheckCompleted, {'outcome': 'completed', 'riskLevel': report['riskLevel']});
@@ -131,13 +131,16 @@ class QuickCheckController extends Notifier<QuickCheckViewState> {
     }
   }
 
-  Future<void> _record(ProcessStage stage, Map<String, Object?> detail) async {
+  Future<void> _record(ProcessStage stage, Map<String, Object?> detail, {bool refreshHistory = false}) async {
     final entryId = request.scanEntryId;
     if (entryId == null) {
       return;
     }
     try {
       await ref.read(scanRepositoryProvider).recordEvent(entryId, stage, detail: detail);
+      if (refreshHistory && ref.mounted) {
+        ref.read(historyRevisionProvider.notifier).bump();
+      }
     } on Object catch (error) {
       debugPrint('Process event could not be recorded: ${error.runtimeType}');
     }

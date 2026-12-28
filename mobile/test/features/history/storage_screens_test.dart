@@ -12,17 +12,20 @@ import 'package:quisby_rhinestone/data/providers.dart';
 import 'package:quisby_rhinestone/data/scan_repository.dart';
 import 'package:quisby_rhinestone/design/theme.dart';
 import 'package:quisby_rhinestone/features/analysis/analysis_controller.dart';
+import 'package:quisby_rhinestone/features/analysis/indicator_catalog.dart';
 import 'package:quisby_rhinestone/features/history/history_detail_screen.dart';
 import 'package:quisby_rhinestone/features/history/history_screen.dart';
 import 'package:quisby_rhinestone/features/payload_result/payload.dart';
 import 'package:quisby_rhinestone/features/payload_result/redaction.dart';
 import 'package:quisby_rhinestone/features/quick_check/quick_check_controller.dart';
+import 'package:quisby_rhinestone/features/quick_check/quick_check_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:shared_preferences_platform_interface/in_memory_shared_preferences_async.dart';
 import 'package:shared_preferences_platform_interface/shared_preferences_async_platform_interface.dart';
 
 import '../../data/scan_repository_test.dart' show report;
 import '../../helpers/test_storage.dart';
+import '../quick_check/quick_check_screen_test.dart' show FakeQuickCheckService;
 
 void main() {
   late TestStorage t;
@@ -38,8 +41,10 @@ void main() {
     String location, {
     bool captureActions = false,
     ExternalLauncher? launcher,
+    QuickCheckOutcome? quickCheckOutcome,
+    Size size = const Size(900, 2400),
   }) async {
-    tester.view.physicalSize = const Size(900, 2400);
+    tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     final GoRouter? router;
@@ -77,6 +82,12 @@ void main() {
             scanRepositoryProvider.overrideWithValue(t.repository),
             storageServiceProvider.overrideWithValue(t.storage),
             if (launcher != null) externalLauncherProvider.overrideWithValue(launcher),
+            if (quickCheckOutcome != null) ...[
+              indicatorCatalogProvider.overrideWith((ref) async => const IndicatorCatalog({})),
+              quickCheckServiceFactoryProvider.overrideWithValue(
+                ({required catalog, required urlhausAuthKey}) => FakeQuickCheckService(quickCheckOutcome),
+              ),
+            ],
           ],
           child: router == null
               ? QuisbyRhinestoneApp(initialLocation: location)
@@ -97,6 +108,43 @@ void main() {
   }
 
   group('History', () {
+    testWidgets('shows a failed Quick Check immediately and after reopening History', (tester) async {
+      const url = 'https://failed.test/';
+      const status = 'Quick Check failed';
+      final id = (await tester.runAsync(() async {
+        await t.repository.saveScan(t.scan('https://untested.test/'));
+        return await t.repository.saveScan(t.scan(url));
+      }))!;
+      await open(
+        tester,
+        AppRoutes.history,
+        quickCheckOutcome: QuickCheckFailure(QuickCheckFailureKind.offline, detail: 'fixture-diagnostic'),
+        size: const Size(390, 844),
+      );
+      final scope = ProviderScope.containerOf(tester.element(find.byType(HistoryScreen)));
+      expect(find.text(status), findsNothing);
+
+      await tester.runAsync(() async {
+        await scope.read(quickCheckControllerProvider(QuickCheckRequest(url: url, scanEntryId: id)).notifier).start();
+      });
+      await settle(tester);
+      expect(find.text(status), findsOneWidget);
+      expect(find.text('https://untested.test/'), findsOneWidget);
+      expect(find.text('fixture-diagnostic'), findsNothing);
+
+      await tester.tap(find.text('Any verdict'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('No verdict yet').last);
+      await settle(tester);
+      expect(find.text(status), findsOneWidget);
+      expect(find.text('https://untested.test/'), findsOneWidget);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await open(tester, AppRoutes.history, size: const Size(390, 844));
+      expect(find.text(status), findsOneWidget);
+      expect(find.text('https://untested.test/'), findsOneWidget);
+    });
+
     testWidgets('lists saved scans newest first and filters by search and type', (tester) async {
       await tester.runAsync(() async {
         await t.repository.saveScan(t.scan('https://older.test/', at: t.clock.now.subtract(const Duration(days: 1))));
@@ -240,18 +288,21 @@ void main() {
       expect(find.text('No saved scans yet.'), findsOneWidget);
     });
 
-    testWidgets('verdict filter includes a not-analyzed choice and glyph colors distinguish verdict state', (
-      tester,
-    ) async {
+    testWidgets('a stored verdict takes priority over a later failure and can still be filtered', (tester) async {
       await tester.runAsync(() async {
         final checked = await t.repository.saveScan(t.scan('https://checked.test/'));
         await t.repository.saveReportCopy(checked, report); // verdict: high
-        await t.repository.saveScan(t.scan('https://unchecked.test/'));
+        await t.repository.recordEvent(checked, ProcessStage.quickCheckCompleted, detail: {'outcome': 'timeout'});
+        final unchecked = await t.repository.saveScan(t.scan('https://unchecked.test/'));
+        await t.repository.recordEvent(unchecked, ProcessStage.quickCheckRequested);
       });
       await open(tester, AppRoutes.history);
       await settle(tester);
       expect(find.text('https://checked.test/'), findsOneWidget);
       expect(find.text('https://unchecked.test/'), findsOneWidget);
+
+      expect(find.text('High risk'), findsOneWidget);
+      expect(find.text('Quick Check failed'), findsNothing);
 
       // Glyph colors: checked entries use the risk palette, unchecked are dimmed outline
       final icons = tester.widgetList<Icon>(find.byIcon(Icons.qr_code_2)).toList();
@@ -267,16 +318,16 @@ void main() {
       expect(find.text('https://checked.test/'), findsOneWidget);
       expect(find.text('https://unchecked.test/'), findsNothing);
 
-      // Not analyzed yet keeps only the unchecked (NULL verdict) entry
+      // No verdict yet keeps the entry with an unfinished check.
       await tester.tap(find.text('High risk').first);
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Not analyzed yet').last);
+      await tester.tap(find.text('No verdict yet').last);
       await settle(tester);
       expect(find.text('https://checked.test/'), findsNothing);
       expect(find.text('https://unchecked.test/'), findsOneWidget);
 
       // Unknown verdict on an empty match explains the filters honestly
-      await tester.tap(find.text('Not analyzed yet').first);
+      await tester.tap(find.text('No verdict yet').first);
       await tester.pumpAndSettle();
       await tester.tap(find.text('Unknown').last);
       await settle(tester);
