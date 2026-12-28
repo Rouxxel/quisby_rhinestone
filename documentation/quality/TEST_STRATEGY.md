@@ -307,6 +307,27 @@ Test rejection or safe handling for:
 - remote-analysis disclosure is visible before submission
 - Data & Storage controls are understandable and accurately labeled
 
+### 7.4 Device capture and app-switcher privacy
+
+**F-09 baseline (2026-12-28).** Tested revision `39e2bd9`, debug APK, Android 14/API 34 on a disposable emulator. The Wi-Fi QR entered through the gallery picker. Foreground evidence used Android display capture via ADB. Overview evidence was read from the settled launcher task card, with the launcher controls visible, and compared with the foreground result on return.
+
+| Check | Android evidence | iOS evidence |
+| --- | --- | --- |
+| Masked Wi-Fi result | Foreground capture showed mask glyphs and no QR image. Masked Overview remained unverified after the emulator stopped responding during the repeat attempt. | Source review predicts masked text and no Wi-Fi QR image. Foreground screenshot and switcher card unverified. |
+| Deliberately revealed Wi-Fi result | Foreground capture and settled Overview task card showed the full synthetic password and no QR image. The password remained revealed when the card was reopened. | Source review found no lifecycle reset or scene cover. Screenshot, switcher card, and return behavior unverified. |
+| Redacted URL, OTP, ordinary QR | Widget/source review covers sensitive image suppression and distinguishes revealable URLs, masked-only OTP, and available ordinary QR images. Platform capture of these fixtures was unverified. | Shared widget/source review only. Platform capture of these fixtures was unverified. |
+| Assistive interaction | Reveal and Hide were verified visually. The emulator's system/app responsiveness dialogs interrupted the UI Automator check, so the accessibility tree and TalkBack speech were unverified. | Shared source shows labeled reveal/hide controls. VoiceOver focus and speech were unverified. |
+
+**Device verification for a lifecycle or capture-control change**
+
+1. On physical Android (including a supported version below API 33 and one at API 33 or later if evaluating an Overview control) and an iPhone on supported iOS, record revision, build, model, OS, capture method, and assistive settings. Import synthetic Wi-Fi with a password, a reserved-domain URL with a fake credential query value, a fake OTP provisioning link, and an ordinary QR. Where a snapshot is available, compare gallery and camera paths.
+2. For Wi-Fi and the URL, compare masked, confirmed reveal, and manually hidden states. Use the platform screenshot shortcut and inspect the saved image. Check both text and QR pixels. OTP should remain masked with no reveal action. An available ordinary QR snapshot is the visible control case.
+3. Inspect the actual Overview or App Switcher card in each state, including rapid entry and the settled card. Repeat via Home and return, device lock/unlock, notification shade or Control Center, and with the reveal dialog still open. Check that a proposed lifecycle fix never restores reveal on return, an earlier confirmation cannot disclose the value, and the secret is absent from both transition frames and settled cards.
+4. With TalkBack and VoiceOver, verify navigation, focus, reveal warning, confirmation, hide, and remask with large text. The masked tree and speech should exclude the secret, and focus after a transition should land on a usable non-sensitive control. Verify that confirmed reveal remains usable and that Copy still requires its own confirmation. Inspect UI semantics separately from actual reader speech.
+5. Start native recording and supported mirroring or screen sharing before reveal and again while already revealed. Inspect the recording and receiving device. Under the proposed default a focused, revealed result can appear in foreground capture. Check that ordinary results remain usable and that any evaluated native control suppresses only the intended capture surfaces and leaves assistive actions usable.
+
+Keep only synthetic evidence and record untested capture paths explicitly. An emulator, a visual screenshot, or an unsigned iOS build cannot verify physical-device timing, hardware screenshot behavior, or screen-reader speech. See the [privacy assessment and recommended default](../privacy/PRIVACY.md#81-mobile-screenshots-and-app-switcher-previews).
+
 ---
 
 ## 8. Risk-scoring and report tests
