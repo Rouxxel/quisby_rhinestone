@@ -30,6 +30,16 @@ class PayloadResultScreen extends ConsumerStatefulWidget {
 
 class _PayloadResultScreenState extends ConsumerState<PayloadResultScreen> {
   var _revealed = false;
+  var _scanVersion = Object();
+
+  @override
+  void didUpdateWidget(covariant PayloadResultScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.result, widget.result)) {
+      _scanVersion = Object();
+      _revealed = false;
+    }
+  }
 
   QrPayload get _payload => widget.result.payload;
 
@@ -183,11 +193,13 @@ class _PayloadResultScreenState extends ConsumerState<PayloadResultScreen> {
 
   List<UrlWarning> _warnings() => switch (_payload) {
     final UrlPayload p => p.warnings,
-    DeepLinkPayload() => const [
+    final DeepLinkPayload p => [
       UrlWarning(
         UrlWarningCode.embeddedCredentials,
         WarningSeverity.caution,
-        'App links open another app directly and can trigger actions inside it.',
+        ExternalHandoff.forUri(Uri.tryParse(p.raw.trim())) == null
+            ? 'This app link is available for inspection only.'
+            : 'An app link can trigger actions inside another app.',
       ),
     ],
     PaymentPayload() => const [
@@ -207,7 +219,6 @@ class _PayloadResultScreenState extends ConsumerState<PayloadResultScreen> {
   String? _confirmationWarning() {
     final severity = switch (_payload) {
       final UrlPayload p => UrlHeuristics.highest(p.warnings),
-      DeepLinkPayload() || PaymentPayload() => WarningSeverity.danger,
       _ => null,
     };
     return switch (severity) {
@@ -229,53 +240,49 @@ class _PayloadResultScreenState extends ConsumerState<PayloadResultScreen> {
       final PaymentPayload p => p.address,
       _ => _payload.raw.trim(),
     };
-    final open = switch (_payload) {
-      UrlPayload() => ('Open in browser', webUri, 'The link will open in your browser.'),
-      final DeepLinkPayload p => (
-        'Open app',
-        Uri.tryParse(p.raw.trim()),
-        'Another app will open and may act on this link.',
+    final target = switch (_payload) {
+      UrlPayload() => webUri,
+      final DeepLinkPayload p => Uri.tryParse(p.raw.trim()),
+      final PhonePayload p => Uri(scheme: 'tel', path: p.number),
+      final SmsPayload p => Uri(scheme: 'sms', path: p.number, query: _draftQuery({'body': ?p.body})),
+      final EmailPayload p => Uri(
+        scheme: 'mailto',
+        path: p.address,
+        query: _draftQuery({'subject': ?p.subject, 'body': ?p.body}),
       ),
-      final PhonePayload p => (
-        'Call',
-        Uri(scheme: 'tel', path: p.number),
-        'Your phone app will open with this number.',
-      ),
-      final SmsPayload p => (
-        'Write message',
-        Uri(scheme: 'sms', path: p.number, queryParameters: p.body == null ? null : {'body': p.body}),
-        'Your messaging app will open. Nothing is sent until you press send.',
-      ),
-      final EmailPayload p => (
-        'Write email',
-        Uri(scheme: 'mailto', path: p.address, queryParameters: {'subject': ?p.subject, 'body': ?p.body}),
-        'Your email app will open. Nothing is sent until you press send.',
-      ),
-      final GeoPayload p => (
-        'Open map',
-        Uri.parse('geo:${p.latitude},${p.longitude}'),
-        'Your maps app will open at this location.',
-      ),
+      final GeoPayload p => Uri.parse('geo:${p.latitude},${p.longitude}'),
       _ => null,
     };
+    final handoff = ExternalHandoff.forUri(target);
+    final version = _scanVersion;
+    final entryId = widget.result.entryId;
+    final warning = _confirmationWarning();
+    Future<void> open() async {
+      if (handoff != null) {
+        await openAfterConfirmation(
+          context,
+          handoff: handoff,
+          launcher: ref.read(externalLauncherProvider),
+          isCurrent: () => identical(_scanVersion, version),
+          warning: warning,
+        );
+      }
+    }
+
     return [
       if (webUri != null) ...[
-        GiltButton(label: 'Quick check', icon: Icons.bolt, onPressed: () => _quickCheck(webUri)),
-        GiltButton(label: 'Analyze in sandbox', icon: Icons.travel_explore, onPressed: () => _analyze(webUri)),
+        GiltButton(label: 'Quick check', icon: Icons.bolt, onPressed: () => _quickCheck(webUri, version, entryId)),
+        GiltButton(
+          label: 'Analyze in sandbox',
+          icon: Icons.travel_explore,
+          onPressed: () => _analyze(webUri, version, entryId),
+        ),
       ],
-      if (open != null && open.$2 != null)
+      if (handoff != null)
         if (_payload is UrlPayload)
-          EngravedButton(
-            label: open.$1,
-            icon: Icons.open_in_new,
-            onPressed: () => _confirmAndOpen(open.$1, open.$2!, open.$3),
-          )
+          EngravedButton(label: handoff.label, icon: Icons.open_in_new, onPressed: open)
         else
-          GiltButton(
-            label: open.$1,
-            icon: Icons.open_in_new,
-            onPressed: () => _confirmAndOpen(open.$1, open.$2!, open.$3),
-          ),
+          GiltButton(label: handoff.label, icon: Icons.open_in_new, onPressed: open),
       if (copyText != null && copyText.isNotEmpty)
         EngravedButton(
           label: _payload is WifiPayload ? 'Copy password' : 'Copy',
@@ -285,41 +292,33 @@ class _PayloadResultScreenState extends ConsumerState<PayloadResultScreen> {
     ];
   }
 
-  Future<void> _confirmAndOpen(String title, Uri uri, String explanation) async {
-    final confirmed = await confirmExternalAction(
-      context,
-      title: '$title?',
-      explanation: explanation,
-      // The title names the action; the button keeps only its verb: "Open", "Call", "Write"
-      confirmLabel: title.split(' ').first,
-      warning: _confirmationWarning(),
-    );
-    if (!confirmed || !mounted) {
-      return;
-    }
-    await ref.read(externalLauncherProvider).open(uri);
-  }
+  // Non-web handlers expect percent-encoded spaces in draft fields.
+  static String? _draftQuery(Map<String, String> fields) => fields.isEmpty
+      ? null
+      : fields.entries
+            .map((entry) => '${Uri.encodeComponent(entry.key)}=${Uri.encodeComponent(entry.value)}')
+            .join('&');
 
   /// The quick check is always user-initiated and preceded by its disclosure.
-  Future<void> _quickCheck(Uri uri) async {
+  Future<void> _quickCheck(Uri uri, Object version, String? entryId) async {
     final destination = uri.toString();
-    if (!await ensureQuickCheckDisclosure(context, ref, destination) || !mounted) {
+    if (!await ensureQuickCheckDisclosure(context, ref, destination) || !mounted || !identical(_scanVersion, version)) {
       return;
     }
     await context.push(
       AppRoutes.quickCheck,
-      extra: QuickCheckRequest(url: destination, scanEntryId: widget.result.entryId),
+      extra: QuickCheckRequest(url: destination, scanEntryId: entryId),
     );
   }
 
   /// Remote analysis is always user-initiated and preceded by the disclosure.
-  Future<void> _analyze(Uri uri) async {
-    if (!await ensureRemoteDisclosure(context, ref) || !mounted) {
+  Future<void> _analyze(Uri uri, Object version, String? entryId) async {
+    if (!await ensureRemoteDisclosure(context, ref) || !mounted || !identical(_scanVersion, version)) {
       return;
     }
     await context.push(
       AppRoutes.analysis,
-      extra: AnalysisRequest(url: uri.toString(), scanEntryId: widget.result.entryId),
+      extra: AnalysisRequest(url: uri.toString(), scanEntryId: entryId),
     );
   }
 

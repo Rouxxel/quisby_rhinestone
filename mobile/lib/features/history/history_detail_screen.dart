@@ -155,10 +155,12 @@ class HistoryDetailScreen extends ConsumerWidget {
               null => entry.preview,
             };
             final copyText = unsafeLegacy ? null : (uri != null && uri.userInfo.isNotEmpty ? redactedUrl : rawUrl);
+            final actionUri = UrlHeuristics.webActionUri(uri);
             final actions = copyText == null
                 ? null
                 : _UrlActions(
-                    destination: UrlHeuristics.webActionUri(uri),
+                    key: ValueKey((entry.id, actionUri)),
+                    destination: actionUri,
                     copyText: copyText,
                     entryId: entry.id,
                     report: report,
@@ -308,7 +310,13 @@ class HistoryDetailScreen extends ConsumerWidget {
 /// report of that tier exists yet (a static quick check can still be
 /// escalated to the sandbox), mirroring the live-scan flow.
 class _UrlActions extends ConsumerWidget {
-  const new({required this.destination, required this.copyText, required this.entryId, required this.report});
+  const new({
+    required this.destination,
+    required this.copyText,
+    required this.entryId,
+    required this.report,
+    super.key,
+  });
 
   final Uri? destination;
   final String copyText;
@@ -320,6 +328,8 @@ class _UrlActions extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final uri = destination;
+    final handoff = ExternalHandoff.forUri(uri);
+    final revision = ref.read(historyRevisionProvider);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -336,8 +346,19 @@ class _UrlActions extends ConsumerWidget {
             ),
             const SizedBox(height: 8),
           ],
-          EngravedButton(label: 'Open in browser', icon: Icons.open_in_new, onPressed: () => _open(context, ref, uri)),
-          const SizedBox(height: 8),
+          if (handoff != null) ...[
+            EngravedButton(
+              label: handoff.label,
+              icon: Icons.open_in_new,
+              onPressed: () => openAfterConfirmation(
+                context,
+                handoff: handoff,
+                launcher: ref.read(externalLauncherProvider),
+                isCurrent: () => ref.read(historyRevisionProvider) == revision,
+              ),
+            ),
+            const SizedBox(height: 8),
+          ],
         ],
         EngravedButton(label: 'Copy', icon: Icons.copy, onPressed: () => _copy(context, ref)),
       ],
@@ -363,20 +384,6 @@ class _UrlActions extends ConsumerWidget {
       AppRoutes.analysis,
       extra: AnalysisRequest(url: uri.toString(), scanEntryId: entryId),
     );
-  }
-
-  Future<void> _open(BuildContext context, WidgetRef ref, Uri uri) async {
-    final confirmed = await confirmExternalAction(
-      context,
-      title: 'Open in browser?',
-      explanation: 'The link is opened in your browser. Nothing is fetched before you confirm.',
-      confirmLabel: 'Open',
-      warning: uri.scheme != 'https' ? 'The link is not encrypted (no HTTPS).' : null,
-    );
-    if (!confirmed || !context.mounted) {
-      return;
-    }
-    await ref.read(externalLauncherProvider).open(uri);
   }
 
   Future<void> _copy(BuildContext context, WidgetRef ref) async {

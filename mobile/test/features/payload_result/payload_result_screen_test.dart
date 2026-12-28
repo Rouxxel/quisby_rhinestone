@@ -5,61 +5,120 @@ import 'package:material_ui/material_ui.dart';
 import 'package:quisby_rhinestone/app/router.dart';
 import 'package:quisby_rhinestone/core/external_actions.dart';
 import 'package:quisby_rhinestone/data/local_settings.dart';
+import 'package:quisby_rhinestone/data/providers.dart';
 import 'package:quisby_rhinestone/design/theme.dart';
 import 'package:quisby_rhinestone/features/analysis/analysis_controller.dart';
+import 'package:quisby_rhinestone/features/analysis/analysis_models.dart';
+import 'package:quisby_rhinestone/features/analysis/analysis_report_screen.dart';
+import 'package:quisby_rhinestone/features/analysis/analysis_transport.dart';
+import 'package:quisby_rhinestone/features/analysis/indicator_catalog.dart';
+import 'package:quisby_rhinestone/features/history/history_detail_screen.dart';
 import 'package:quisby_rhinestone/features/payload_result/payload_classifier.dart';
 import 'package:quisby_rhinestone/features/payload_result/payload_result_screen.dart';
 import 'package:quisby_rhinestone/features/payload_result/redaction.dart';
 import 'package:quisby_rhinestone/features/quick_check/quick_check_controller.dart';
+import 'package:quisby_rhinestone/features/quick_check/quick_check_report_screen.dart';
+import 'package:quisby_rhinestone/features/quick_check/quick_check_service.dart';
 import 'package:quisby_rhinestone/features/scanner/scan_result.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:shared_preferences_platform_interface/in_memory_shared_preferences_async.dart';
 import 'package:shared_preferences_platform_interface/shared_preferences_async_platform_interface.dart';
 
+import '../../helpers/test_storage.dart';
+
 class RecordingLauncher implements ExternalLauncher {
+  new({this.available = true});
+
+  final bool available;
   final opened = <Uri>[];
   final copied = <String>[];
 
   @override
   Future<bool> open(Uri uri) async {
     opened.add(uri);
-    return true;
+    return available;
   }
 
   @override
   Future<void> copy(String text) async => copied.add(text);
 }
 
-Future<RecordingLauncher> _show(WidgetTester tester, String raw, {Size viewport = const Size(800, 2400)}) async {
-  final launcher = RecordingLauncher();
+class _OfflineQuickCheck extends QuickCheckService {
+  @override
+  Future<QuickCheckOutcome> inspect(String url, {IndicatorCatalog? catalog}) async =>
+      QuickCheckFailure(QuickCheckFailureKind.offline);
+}
+
+class _OfflineAnalysis implements AnalysisTransport {
+  @override
+  Future<AnalysisSubmission> submit(String url) async => throw const AnalysisApiException(AnalysisErrorKind.offline);
+
+  @override
+  Stream<AnalysisSnapshot> watchStatus(String analysisId) => throw StateError('No analysis was submitted');
+
+  @override
+  Future<AnalysisScreenshot?> fetchScreenshot(String analysisId) => throw StateError('No analysis was submitted');
+}
+
+ScanResult _scan(String raw) => ScanResult(
+  payload: PayloadClassifier.classify(raw),
+  scannedAt: DateTime.utc(2026, 11, 30),
+  source: ScanSource.camera,
+);
+
+Future<RecordingLauncher> _show(
+  WidgetTester tester,
+  String raw, {
+  Size viewport = const Size(800, 2400),
+  ValueNotifier<ScanResult>? liveScan,
+  bool offline = false,
+  bool launcherAvailable = true,
+}) async {
+  final launcher = RecordingLauncher(available: launcherAvailable);
   tester.view.physicalSize = viewport;
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
-  final result = ScanResult(
-    payload: PayloadClassifier.classify(raw),
-    scannedAt: DateTime.utc(2026, 11, 30),
-    source: ScanSource.camera,
-  );
+  final result = _scan(raw);
   final router = GoRouter(
     routes: [
       GoRoute(
         path: '/',
-        builder: (context, state) => PayloadResultScreen(result: result),
+        builder: (context, state) => liveScan == null
+            ? PayloadResultScreen(result: result)
+            : ValueListenableBuilder(
+                valueListenable: liveScan,
+                builder: (context, value, child) => PayloadResultScreen(result: value),
+              ),
       ),
       GoRoute(
         path: AppRoutes.quickCheck,
-        builder: (context, state) => _CapturedDestination((state.extra! as QuickCheckRequest).url),
+        builder: (context, state) {
+          final request = state.extra! as QuickCheckRequest;
+          return offline ? QuickCheckReportScreen(request: request) : _CapturedDestination(request.url);
+        },
       ),
       GoRoute(
         path: AppRoutes.analysis,
-        builder: (context, state) => _CapturedDestination((state.extra! as AnalysisRequest).url),
+        builder: (context, state) {
+          final request = state.extra! as AnalysisRequest;
+          return offline ? AnalysisReportScreen(request: request) : _CapturedDestination(request.url);
+        },
       ),
     ],
   );
   addTearDown(router.dispose);
   await tester.pumpWidget(
     ProviderScope(
-      overrides: [externalLauncherProvider.overrideWithValue(launcher)],
+      overrides: [
+        externalLauncherProvider.overrideWithValue(launcher),
+        if (offline) ...[
+          indicatorCatalogProvider.overrideWith((ref) async => const IndicatorCatalog({})),
+          quickCheckServiceFactoryProvider.overrideWithValue(
+            ({required catalog, required urlhausAuthKey}) => _OfflineQuickCheck(),
+          ),
+          analysisTransportProvider.overrideWithValue(_OfflineAnalysis()),
+        ],
+      ],
       child: MaterialApp.router(theme: VictorianTheme.light(), routerConfig: router),
     ),
   );
@@ -119,7 +178,7 @@ void main() {
     await tester.tap(find.text('Open in browser'));
     await tester.pumpAndSettle();
     expect(launcher.opened, isEmpty);
-    await tester.tap(_inDialog('Open'));
+    await tester.tap(_inDialog('Open in browser'));
     await tester.pumpAndSettle();
     expect(launcher.opened, [Uri.parse(canonical)]);
   });
@@ -158,7 +217,7 @@ void main() {
 
     await tester.tap(find.text('Open in browser'));
     await tester.pumpAndSettle();
-    await tester.tap(_inDialog('Open'));
+    await tester.tap(_inDialog('Open in browser'));
     await tester.pumpAndSettle();
     expect(launcher.opened, [Uri.parse(raw)]);
   });
@@ -214,9 +273,22 @@ void main() {
     await tester.tap(find.text('Open in browser'));
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('confirm-warning')), findsNothing);
-    await tester.tap(_inDialog('Open'));
+    expect(tester.widget<Text>(find.byKey(const Key('confirm-destination'))).data, 'https://example.com/menu');
+    await tester.tap(_inDialog('Open in browser'));
     await tester.pumpAndSettle();
     expect(launcher.opened, [Uri.parse('https://example.com/menu')]);
+  });
+
+  testWidgets('repeated confirmation taps dispatch one handoff', (tester) async {
+    final launcher = await _show(tester, 'https://example.com/menu');
+    await tester.tap(find.text('Open in browser'));
+    await tester.pumpAndSettle();
+    final press = tester.widget<FilledButton>(_inDialog('Open in browser')).onPressed!;
+    press();
+    press();
+    await tester.pumpAndSettle();
+    expect(launcher.opened, [Uri.parse('https://example.com/menu')]);
+    expect(find.byType(PayloadResultScreen), findsOneWidget);
   });
 
   testWidgets('risky links show warnings on screen and in the confirmation', (tester) async {
@@ -231,7 +303,7 @@ void main() {
 
   testWidgets('app links and payment codes carry an extra warning', (tester) async {
     await _show(tester, 'whatsapp://send?text=hi');
-    await tester.tap(find.text('Open app'));
+    await tester.tap(find.text('Open WhatsApp'));
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('confirm-warning')), findsOneWidget);
     await tester.tap(find.text('Cancel'));
@@ -272,26 +344,183 @@ void main() {
     expect(find.textContaining('[U+2029]'), findsOneWidget);
   });
 
-  testWidgets('phone, SMS, email, and map actions build the expected URIs after confirmation', (tester) async {
+  testWidgets('each supported action names its destination and opens the exact URI once', (tester) async {
     final cases = {
-      'tel:+441234': ('Call', 'Call', Uri(scheme: 'tel', path: '+441234')),
-      'SMSTO:+1555:Hi': ('Write message', 'Write', Uri(scheme: 'sms', path: '+1555', queryParameters: {'body': 'Hi'})),
-      'mailto:a@b.test?subject=Yo': (
+      'tel:+441234': ('Call', '+441234', Uri.parse('tel:+441234')),
+      'SMSTO:+1555:Hi there': ('Write message', '+1555', Uri.parse('sms:+1555?body=Hi%20there')),
+      'mailto:a@b.test?subject=Hello%20there': (
         'Write email',
-        'Write',
-        Uri(scheme: 'mailto', path: 'a@b.test', queryParameters: {'subject': 'Yo'}),
+        'a@b.test',
+        Uri.parse('mailto:a@b.test?subject=Hello%20there'),
       ),
-      'geo:51.5,-0.1': ('Open map', 'Open', Uri.parse('geo:51.5,-0.1')),
+      'geo:51.5,-0.1': ('Open map', '51.5,-0.1', Uri.parse('geo:51.5,-0.1')),
+      'market://details?id=example.demo': (
+        'Open Play Store',
+        'market://details?id=example.demo',
+        Uri.parse('market://details?id=example.demo'),
+      ),
+      'itms-apps://apps.apple.com/app/id1': (
+        'Open App Store',
+        'itms-apps://apps.apple.com/app/id1',
+        Uri.parse('itms-apps://apps.apple.com/app/id1'),
+      ),
+      'whatsapp://send?text=hello': (
+        'Open WhatsApp',
+        'whatsapp://send?text=hello',
+        Uri.parse('whatsapp://send?text=hello'),
+      ),
+      'tg://resolve?domain=example': (
+        'Open Telegram',
+        'tg://resolve?domain=example',
+        Uri.parse('tg://resolve?domain=example'),
+      ),
+      'fb://profile/example': ('Open Facebook', 'fb://profile/example', Uri.parse('fb://profile/example')),
+      'spotify:track:example': ('Open Spotify', 'spotify:track:example', Uri.parse('spotify:track:example')),
+      'zoom://join': ('Open Zoom', 'zoom://join', Uri.parse('zoom://join')),
     };
-    for (final entry in cases.entries) {
-      final launcher = await _show(tester, entry.key);
-      await tester.tap(find.text(entry.value.$1));
+    for (final MapEntry(key: raw, value: (label, destination, uri)) in cases.entries) {
+      final launcher = await _show(tester, raw);
+      expect(launcher.opened, isEmpty, reason: raw);
+      await tester.tap(find.text(label));
       await tester.pumpAndSettle();
+      expect(find.text('$label?'), findsOneWidget);
+      expect(tester.widget<Text>(find.byKey(const Key('confirm-destination'))).data, destination);
       expect(launcher.opened, isEmpty);
-      await tester.tap(_inDialog(entry.value.$2));
+      await tester.tap(_inDialog(label));
       await tester.pumpAndSettle();
-      expect(launcher.opened, [entry.value.$3], reason: entry.key);
+      expect(launcher.opened, [uri], reason: raw);
     }
+  });
+
+  testWidgets('unsupported handlers and service codes stay inert', (tester) async {
+    for (final raw in [
+      'unrecognized://example',
+      'intent://example',
+      'file:///example',
+      'tel:*123%23',
+      'sms:+1555,+1556',
+    ]) {
+      final launcher = await _show(tester, raw);
+      expect(find.byType(FilledButton), findsNothing, reason: raw);
+      expect(find.byType(AlertDialog), findsNothing, reason: raw);
+      expect(launcher.opened, isEmpty, reason: raw);
+    }
+  });
+
+  testWidgets('changing the underlying result invalidates an open confirmation', (tester) async {
+    final first = _scan('https://first.example/a');
+    final liveScan = ValueNotifier(first);
+    addTearDown(liveScan.dispose);
+    final launcher = await _show(tester, first.payload.raw, liveScan: liveScan);
+    await tester.tap(find.text('Open in browser'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<Text>(find.byKey(const Key('confirm-destination'))).data, 'https://first.example/a');
+
+    liveScan.value = _scan('https://second.example/b');
+    await tester.pumpAndSettle();
+    liveScan.value = first;
+    await tester.pumpAndSettle();
+    await tester.tap(_inDialog('Open in browser'));
+    await tester.pumpAndSettle();
+    expect(launcher.opened, isEmpty);
+
+    await tester.tap(find.text('Open in browser'));
+    await tester.pumpAndSettle();
+    await tester.tap(_inDialog('Open in browser'));
+    await tester.pumpAndSettle();
+    expect(launcher.opened, [Uri.parse('https://first.example/a')]);
+  });
+
+  testWidgets('replacing a saved scan invalidates its pending browser handoff', (tester) async {
+    final storage = await tester.runAsync(TestStorage.create);
+    addTearDown(storage!.dispose);
+    final (first, second) = (await tester.runAsync(
+      () async => (
+        await storage.repository.saveScan(storage.scan('https://first.example/a')),
+        await storage.repository.saveScan(storage.scan('https://second.example/b')),
+      ),
+    ))!;
+    final entryId = ValueNotifier(first);
+    addTearDown(entryId.dispose);
+    final launcher = RecordingLauncher();
+    await tester.runAsync(() async {
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            externalLauncherProvider.overrideWithValue(launcher),
+            artifactStoreProvider.overrideWithValue(storage.artifacts),
+            scanRepositoryProvider.overrideWithValue(storage.repository),
+          ],
+          child: MaterialApp(
+            theme: VictorianTheme.light(),
+            home: ValueListenableBuilder(
+              valueListenable: entryId,
+              builder: (context, value, child) => HistoryDetailScreen(entryId: value),
+            ),
+          ),
+        ),
+      );
+      await storage.repository.detail(first);
+    });
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Open in browser'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<Text>(find.byKey(const Key('confirm-destination'))).data, 'https://first.example/a');
+
+    await tester.runAsync(() async {
+      entryId.value = second;
+      await tester.pump();
+      await storage.repository.detail(second);
+    });
+    await tester.pumpAndSettle();
+    await tester.tap(_inDialog('Open in browser'));
+    await tester.pumpAndSettle();
+    expect(launcher.opened, isEmpty);
+
+    await tester.tap(find.text('Open in browser'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<Text>(find.byKey(const Key('confirm-destination'))).data, 'https://second.example/b');
+    await tester.tap(_inDialog('Open in browser'));
+    await tester.pumpAndSettle();
+    expect(launcher.opened, [Uri.parse('https://second.example/b')]);
+  });
+
+  testWidgets('offline Quick Check and sandbox never fall back to external launch', (tester) async {
+    await tester.runAsync(
+      () =>
+          LocalSettingsStore(SharedPreferencesAsync())
+              .save(const LocalSettings(quickCheckDisclosureAccepted: true, remoteDisclosureAccepted: true)),
+    );
+    final launcher = await _show(tester, 'https://example.com/menu', offline: true);
+    for (final (label, failureKey) in [
+      ('Quick check', const Key('quick-check-failure')),
+      ('Analyze in sandbox', const Key('analysis-failure')),
+    ]) {
+      await tester.tap(find.text(label));
+      await tester.pumpAndSettle();
+      expect(find.byKey(failureKey), findsOneWidget);
+      expect(find.text('Open in browser'), findsNothing);
+      expect(launcher.opened, isEmpty);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+    }
+    await tester.tap(find.text('Open in browser'));
+    await tester.pumpAndSettle();
+    expect(launcher.opened, isEmpty);
+    await tester.tap(_inDialog('Open in browser'));
+    await tester.pumpAndSettle();
+    expect(launcher.opened, [Uri.parse('https://example.com/menu')]);
+  });
+
+  testWidgets('an unavailable app does not trigger another handoff', (tester) async {
+    final launcher = await _show(tester, 'tel:+441234', launcherAvailable: false);
+    await tester.tap(find.text('Call'));
+    await tester.pumpAndSettle();
+    expect(launcher.opened, isEmpty);
+    await tester.tap(_inDialog('Call'));
+    await tester.pumpAndSettle();
+    expect(launcher.opened, [Uri.parse('tel:+441234')]);
+    expect(find.text('No app could open this destination.'), findsOneWidget);
   });
 
   testWidgets('text, contacts, events, and unknown codes only offer copying', (tester) async {
