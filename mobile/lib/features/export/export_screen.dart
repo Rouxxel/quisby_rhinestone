@@ -30,60 +30,121 @@ class _ExportScreenState extends ConsumerState<ExportScreen> {
     _Range.quarter => DateTime.now().subtract(const Duration(days: 90)),
   };
 
-  Future<void> _export() async {
-    if (_profile == ExportProfile.complete) {
-      final confirmed = await showDialog<bool>(
-        context: context,
-        builder: (context) => AlertDialog(
-          icon: const Icon(Icons.warning_amber_rounded),
-          title: const Text('Complete export contains raw scan content'),
-          content: const Text(
-            'A complete export includes the full text of every scanned code in the selected range, '
-            'including personal details and links exactly as scanned. Anyone who opens the file can read them.\n\n'
-            'The redacted export already contains types, verdicts, timestamps, and reports without raw content.',
+  bool _canShare(ExportOptions options, _Range range) =>
+      mounted &&
+      ModalRoute.of(context)?.isCurrent != false &&
+      _profile == options.profile &&
+      _range == range &&
+      _snapshots == options.includeSnapshots &&
+      _artifacts == options.includeArtifacts;
+
+  Future<bool?> _confirm(ExportOptions options, _Range range) {
+    final complete = options.profile == ExportProfile.complete;
+    final period = switch (range) {
+      _Range.all => 'all dates',
+      _Range.week => 'the last 7 days',
+      _Range.month => 'the last 30 days',
+      _Range.quarter => 'the last 90 days',
+    };
+    return showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        icon: const Icon(Icons.warning_amber_rounded),
+        title: Text(complete ? 'Share a complete export?' : 'Include private images?'),
+        content: SingleChildScrollView(
+          child: Text(
+            [
+              'This export covers $period.',
+              if (complete)
+                'It can contain retained raw scan text, report details, and older private data.'
+              else
+                'The archive contains redacted tables with scan and report metadata.',
+              if (options.includeSnapshots)
+                'Cropped QR snapshots and saved full-frame images can show readable codes and private details.',
+              if (options.includeArtifacts)
+                'Page screenshots and thumbnails can show private information visible during analysis.',
+              if (!options.includeSnapshots && !options.includeArtifacts) 'The archive contains zero images.',
+              'Anyone who receives a copy can read its contents.',
+            ].join('\n\n'),
           ),
-          actions: [
-            DialogActions(
-              children: [
-                EngravedButton(label: 'Use redacted', onPressed: () => Navigator.of(context).pop(false)),
-                GiltButton(label: 'Export all', onPressed: () => Navigator.of(context).pop(true)),
-              ],
-            ),
-          ],
         ),
-      );
-      if (confirmed != true) {
-        if (mounted && confirmed == false) {
-          setState(() => _profile = ExportProfile.redacted);
-        }
-        return;
-      }
+        actions: [
+          DialogActions(
+            children: [
+              EngravedButton(
+                label: complete ? 'Use redacted' : 'Cancel',
+                onPressed: () => Navigator.of(context).pop(false),
+              ),
+              GiltButton(
+                label: complete ? 'Continue to share' : 'Export with images',
+                onPressed: () => Navigator.of(context).pop(true),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _export() async {
+    if (_busy) {
+      return;
     }
+    final range = _range;
+    final options = ExportOptions(
+      profile: _profile,
+      since: _since,
+      includeSnapshots: _snapshots,
+      includeArtifacts: _artifacts,
+    );
     setState(() {
       _busy = true;
       _message = null;
     });
+    var openingShareSheet = false;
     try {
-      final result = await ref
-          .read(exportServiceProvider)
-          .export(
-            ExportOptions(profile: _profile, since: _since, includeSnapshots: _snapshots, includeArtifacts: _artifacts),
-          );
+      final complete = options.profile == ExportProfile.complete;
+      if (complete || options.includeSnapshots || options.includeArtifacts) {
+        final confirmed = await _confirm(options, range);
+        if (!_canShare(options, range) || confirmed != true) {
+          if (complete && confirmed == false && _canShare(options, range)) {
+            setState(() {
+              _profile = ExportProfile.redacted;
+              _snapshots = false;
+              _artifacts = false;
+            });
+          }
+          return;
+        }
+      }
+
+      final result = await ref.read(exportServiceProvider).export(options);
+      final bool shared;
       try {
-        await ref.read(shareAdapterProvider).share(result.file);
+        if (!_canShare(options, range)) {
+          return;
+        }
+        openingShareSheet = true;
+        shared = await ref.read(shareAdapterProvider).share(result.file);
       } finally {
-        // The export is a temporary hand-off file: once the share sheet closes,
-        // the chosen app has its own copy and ours is deleted.
         if (result.file.existsSync()) {
           await result.file.delete();
         }
       }
       if (mounted) {
-        setState(() => _message = 'Exported ${result.entryCount} scans. The temporary file has been deleted.');
+        setState(
+          () => _message = shared
+              ? 'Exported ${result.entryCount} scans. The temporary file has been deleted.'
+              : 'Sharing did not complete. The temporary file has been deleted.',
+        );
       }
     } on Object {
       if (mounted) {
-        setState(() => _message = 'The export could not be created. Nothing was shared.');
+        setState(
+          () => _message = openingShareSheet
+              ? 'The share or temporary file cleanup could not be completed.'
+              : 'The export could not be created.',
+        );
       }
     } finally {
       if (mounted) {
@@ -128,18 +189,24 @@ class _ExportScreenState extends ConsumerState<ExportScreen> {
                   Text('Content', style: theme.textTheme.titleMedium),
                   RadioGroup<ExportProfile>(
                     groupValue: _profile,
-                    onChanged: (value) => setState(() => _profile = value ?? ExportProfile.redacted),
-                    child: const Column(
+                    onChanged: (value) {
+                      if (!_busy) {
+                        setState(() => _profile = value ?? ExportProfile.redacted);
+                      }
+                    },
+                    child: Column(
                       children: [
                         RadioListTile<ExportProfile>(
                           value: ExportProfile.redacted,
-                          title: Text('Redacted (recommended)'),
-                          subtitle: Text('Types, verdicts, timestamps, and reports. No raw scan content.'),
+                          enabled: !_busy,
+                          title: const Text('Redacted (recommended)'),
+                          subtitle: const Text('Scan and report metadata with website origins.'),
                         ),
                         RadioListTile<ExportProfile>(
                           value: ExportProfile.complete,
-                          title: Text('Complete'),
-                          subtitle: Text('Adds the full text of scanned codes, exactly as scanned.'),
+                          enabled: !_busy,
+                          title: const Text('Complete'),
+                          subtitle: const Text('Adds retained full scan content and report details.'),
                         ),
                       ],
                     ),
@@ -157,21 +224,21 @@ class _ExportScreenState extends ConsumerState<ExportScreen> {
                         ButtonSegment(value: _Range.quarter, label: _FitText('90 days')),
                       ],
                       selected: {_range},
-                      onSelectionChanged: (selection) => setState(() => _range = selection.first),
+                      onSelectionChanged: _busy ? null : (selection) => setState(() => _range = selection.first),
                     ),
                   ),
                   const FiligreeDivider(),
                   SwitchListTile(
                     value: _snapshots,
-                    onChanged: (value) => setState(() => _snapshots = value),
+                    onChanged: _busy ? null : (value) => setState(() => _snapshots = value),
                     title: const Text('Include QR snapshots'),
-                    subtitle: const Text('The cropped images of scanned codes.'),
+                    subtitle: const Text('Cropped code images and any saved full frames.'),
                   ),
                   SwitchListTile(
                     value: _artifacts,
-                    onChanged: (value) => setState(() => _artifacts = value),
+                    onChanged: _busy ? null : (value) => setState(() => _artifacts = value),
                     title: const Text('Include page screenshots'),
-                    subtitle: const Text('Sandbox screenshots captured during remote analysis.'),
+                    subtitle: const Text('Screenshots and thumbnails saved during remote analysis.'),
                   ),
                 ],
               ),
@@ -182,7 +249,7 @@ class _ExportScreenState extends ConsumerState<ExportScreen> {
                 padding: const EdgeInsets.only(bottom: 12),
                 child: Text(_message!, textAlign: TextAlign.center),
               ),
-            if (_busy)
+            if (_busy && ModalRoute.isCurrentOf(context) != false)
               const Padding(
                 padding: EdgeInsets.only(bottom: 12),
                 child: Center(child: SizedBox(width: 24, height: 24, child: CircularProgressIndicator(strokeWidth: 2))),

@@ -6,13 +6,13 @@ import 'package:path/path.dart' as p;
 import 'package:quisby_rhinestone/core/storage/app_directories.dart';
 import 'package:quisby_rhinestone/data/artifact_store.dart';
 import 'package:quisby_rhinestone/data/export/csv_codec.dart';
+import 'package:quisby_rhinestone/features/payload_result/payload.dart';
+import 'package:quisby_rhinestone/features/payload_result/url_heuristics.dart';
 import 'package:sqflite/sqflite.dart';
 import 'package:uuid/uuid.dart';
 
-/// **redacted** (default) exports no raw scan content: `payload_full` and the
-/// classification/heuristics detail are omitted, previews are already redacted
-/// and length-capped at scan time. **complete** includes them and requires an
-/// explicit extra warning in the UI.
+/// Redacted exports contain metadata and web origins. Complete exports can
+/// include retained content and require an explicit warning in the UI.
 enum ExportProfile { redacted, complete }
 
 class ExportOptions {
@@ -138,27 +138,43 @@ class ExportService {
     final complete = options.profile == ExportProfile.complete;
     final archive = Archive()
       ..addFile(_textFile('scan_entries.csv', _scanEntriesCsv(entries, complete: complete)))
-      ..addFile(_textFile('analysis_reports.csv', _reportsCsv(reports)))
-      ..addFile(_textFile('analysis_indicators.csv', _indicatorsCsv(indicators)))
-      ..addFile(_textFile('redirect_hops.csv', _hopsCsv(hops)))
-      ..addFile(_textFile('scan_process_events.csv', _eventsCsv(events)))
-      ..addFile(_textFile('artifacts.csv', _artifactsCsv(artifactRows)));
+      ..addFile(_textFile('analysis_reports.csv', _reportsCsv(reports, complete: complete)))
+      ..addFile(_textFile('analysis_indicators.csv', _indicatorsCsv(indicators, complete: complete)))
+      ..addFile(_textFile('redirect_hops.csv', _hopsCsv(hops, complete: complete)))
+      ..addFile(_textFile('scan_process_events.csv', _eventsCsv(events, complete: complete)));
 
-    var includedFiles = 0;
-    for (final row in artifactRows) {
-      final type = row['artifact_type']! as String;
-      final isSnapshot = type == ArtifactType.qrSnapshot.name || type == ArtifactType.fullFrame.name;
-      if ((isSnapshot && !options.includeSnapshots) || (!isSnapshot && !options.includeArtifacts)) {
+    final includedPaths = <String, String>{};
+    for (final (index, row) in artifactRows.indexed) {
+      final include = switch (row['artifact_type']) {
+        'qrSnapshot' || 'fullFrame' => options.includeSnapshots,
+        'pageScreenshot' || 'thumbnail' => options.includeArtifacts,
+        _ => false,
+      };
+      if (!include) {
         continue;
       }
-      final file = artifacts.fileFor(row['relative_path']! as String);
-      if (!file.existsSync()) {
+      final relativePath = row['relative_path']! as String;
+      final extension = switch (row['mime_type']) {
+        'image/png' => '.png',
+        'image/jpeg' => '.jpg',
+        'image/webp' => '.webp',
+        _ => null,
+      };
+      final file = artifacts.fileFor(relativePath);
+      if (extension == null ||
+          !RegExp(r'^[a-zA-Z0-9._-]+$').hasMatch(relativePath) ||
+          !p.isWithin(directories.artifacts.path, file.path) ||
+          !file.existsSync()) {
         continue;
       }
       final bytes = await file.readAsBytes();
-      archive.addFile(ArchiveFile('artifacts/${row['relative_path']}', bytes.length, bytes));
-      includedFiles++;
+      // Older rows can contain content-derived names. Use archive-local names
+      // for redacted images and mirror them in the artifact table.
+      final name = complete ? relativePath : 'image-$index$extension';
+      archive.addFile(ArchiveFile('artifacts/$name', bytes.length, bytes));
+      includedPaths[row['id']! as String] = name;
     }
+    archive.addFile(_textFile('artifacts.csv', _artifactsCsv(artifactRows, includedPaths, complete: complete)));
 
     final manifest = jsonEncode({
       'manifestVersion': manifestVersion,
@@ -173,10 +189,12 @@ class ExportService {
         'redirectHops': hops.length,
         'scanProcessEvents': events.length,
         'artifactRecords': artifactRows.length,
-        'artifactFiles': includedFiles,
+        'artifactFiles': includedPaths.length,
       },
       'notes': [
-        if (!complete) 'Redacted profile: raw payloads and classification details are omitted.',
+        if (!complete)
+          'Redacted profile: addresses contain origins only. Raw content, free text, and stored hashes are omitted.',
+        if (includedPaths.isNotEmpty) 'Included images may show readable codes or private information.',
         'Timestamps are ISO 8601 UTC. Values starting with =, +, -, @, tab or carriage return are apostrophe-escaped.',
         'Report copies are historical snapshots captured at analysis time, not live results.',
       ],
@@ -194,6 +212,8 @@ class ExportService {
     final bytes = utf8.encode(content);
     return ArchiveFile(name, bytes.length, bytes);
   }
+
+  String? _origin(Object? value) => value is String ? UrlHeuristics.parseWebUrl(value)?.uri.origin : null;
 
   String _scanEntriesCsv(List<Map<String, Object?>> rows, {required bool complete}) => CsvCodec.encode([
     [
@@ -220,22 +240,27 @@ class ExportService {
         CsvCodec.iso8601(row['scanned_at']! as int),
         row['source'],
         row['payload_type'],
-        row['payload_preview'],
+        if (complete)
+          row['payload_preview']
+        else if (row['payload_type'] == PayloadType.url.name)
+          _origin(row['payload_preview'])
+        else
+          null,
         if (complete) row['payload_full'],
         row['payload_sensitive'],
-        row['payload_size'],
-        row['payload_hash'],
+        if (complete) row['payload_size'] else null,
+        if (complete) row['payload_hash'] else null,
         if (complete) row['classification_json'],
         if (complete) row['local_heuristics_json'],
         row['local_severity'],
         row['verdict'],
-        row['remote_analysis_id'],
+        if (complete) row['remote_analysis_id'] else null,
         row['analysis_status'],
         row['is_pinned'],
       ],
   ]);
 
-  String _reportsCsv(List<Map<String, Object?>> rows) => CsvCodec.encode([
+  String _reportsCsv(List<Map<String, Object?>> rows, {required bool complete}) => CsvCodec.encode([
     [
       'id',
       'scan_entry_id',
@@ -255,74 +280,81 @@ class ExportService {
       [
         row['id'],
         row['scan_entry_id'],
-        row['remote_analysis_id'],
-        row['input_url'],
-        row['final_url'],
+        if (complete) row['remote_analysis_id'] else null,
+        if (complete) row['input_url'] else _origin(row['input_url']),
+        if (complete) row['final_url'] else _origin(row['final_url']),
         row['risk_score'],
         row['risk_level'],
         row['confidence'],
-        row['summary'],
-        row['report_json'],
+        if (complete) row['summary'] else null,
+        if (complete) row['report_json'] else null,
         row['report_version'],
         CsvCodec.iso8601(row['captured_at']! as int),
-        if (row['backend_expires_at'] != null) CsvCodec.iso8601(row['backend_expires_at']! as int),
+        if (row['backend_expires_at'] != null) CsvCodec.iso8601(row['backend_expires_at']! as int) else null,
       ],
   ]);
 
-  String _indicatorsCsv(List<Map<String, Object?>> rows) => CsvCodec.encode([
+  String _indicatorsCsv(List<Map<String, Object?>> rows, {required bool complete}) => CsvCodec.encode([
     ['report_copy_id', 'position', 'code', 'category', 'severity', 'confidence', 'message'],
     for (final row in rows)
       [
         row['report_copy_id'],
         row['position'],
-        row['code'],
+        if (complete) row['code'] else null,
         row['category'],
         row['severity'],
         row['confidence'],
-        row['message'],
+        if (complete) row['message'] else null,
       ],
   ]);
 
-  String _hopsCsv(List<Map<String, Object?>> rows) => CsvCodec.encode([
+  String _hopsCsv(List<Map<String, Object?>> rows, {required bool complete}) => CsvCodec.encode([
     ['report_copy_id', 'sequence', 'url', 'status_code'],
-    for (final row in rows) [row['report_copy_id'], row['sequence'], row['url'], row['status_code']],
+    for (final row in rows)
+      [row['report_copy_id'], row['sequence'], if (complete) row['url'] else _origin(row['url']), row['status_code']],
   ]);
 
-  String _eventsCsv(List<Map<String, Object?>> rows) => CsvCodec.encode([
+  String _eventsCsv(List<Map<String, Object?>> rows, {required bool complete}) => CsvCodec.encode([
     ['scan_entry_id', 'stage', 'occurred_at', 'detail_json'],
     for (final row in rows)
-      [row['scan_entry_id'], row['stage'], CsvCodec.iso8601(row['occurred_at']! as int), row['detail_json']],
-  ]);
-
-  String _artifactsCsv(List<Map<String, Object?>> rows) => CsvCodec.encode([
-    [
-      'id',
-      'scan_entry_id',
-      'report_copy_id',
-      'artifact_type',
-      'storage_class',
-      'relative_path',
-      'mime_type',
-      'byte_size',
-      'width',
-      'height',
-      'sha256',
-      'created_at',
-    ],
-    for (final row in rows)
       [
-        row['id'],
         row['scan_entry_id'],
-        row['report_copy_id'],
-        row['artifact_type'],
-        row['storage_class'],
-        row['relative_path'],
-        row['mime_type'],
-        row['byte_size'],
-        row['width'],
-        row['height'],
-        row['sha256'],
-        CsvCodec.iso8601(row['created_at']! as int),
+        row['stage'],
+        CsvCodec.iso8601(row['occurred_at']! as int),
+        if (complete) row['detail_json'] else null,
       ],
   ]);
+
+  String _artifactsCsv(List<Map<String, Object?>> rows, Map<String, String> includedPaths, {required bool complete}) =>
+      CsvCodec.encode([
+        [
+          'id',
+          'scan_entry_id',
+          'report_copy_id',
+          'artifact_type',
+          'storage_class',
+          'relative_path',
+          'mime_type',
+          'byte_size',
+          'width',
+          'height',
+          'sha256',
+          'created_at',
+        ],
+        for (final row in rows)
+          [
+            row['id'],
+            row['scan_entry_id'],
+            row['report_copy_id'],
+            row['artifact_type'],
+            row['storage_class'],
+            if (complete) row['relative_path'] else includedPaths[row['id']],
+            if (complete || includedPaths.containsKey(row['id'])) row['mime_type'] else null,
+            if (complete || includedPaths.containsKey(row['id'])) row['byte_size'] else null,
+            if (complete || includedPaths.containsKey(row['id'])) row['width'] else null,
+            if (complete || includedPaths.containsKey(row['id'])) row['height'] else null,
+            if (complete) row['sha256'] else null,
+            CsvCodec.iso8601(row['created_at']! as int),
+          ],
+      ]);
 }
