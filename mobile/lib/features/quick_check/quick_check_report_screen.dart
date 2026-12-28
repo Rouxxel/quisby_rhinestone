@@ -10,7 +10,7 @@ import 'package:quisby_rhinestone/design/ornaments/ornaments.dart';
 import 'package:quisby_rhinestone/design/theme.dart';
 import 'package:quisby_rhinestone/features/analysis/analysis_controller.dart';
 import 'package:quisby_rhinestone/features/analysis/analysis_report_screen.dart'
-    show GildedHourglass, ensureRemoteDisclosure;
+    show GildedHourglass, SandboxUnavailableNotice, ensureRemoteDisclosure;
 import 'package:quisby_rhinestone/features/analysis/indicator_catalog.dart';
 import 'package:quisby_rhinestone/features/quick_check/hostname_spoof.dart';
 import 'package:quisby_rhinestone/features/quick_check/quick_check_controller.dart';
@@ -292,13 +292,16 @@ class _QuickCheckReport extends ConsumerWidget {
                 ],
         ),
         const SizedBox(height: 8),
-        Center(
-          child: EngravedButton(
-            label: 'Deeper analysis in the sandbox',
-            icon: Icons.travel_explore,
-            onPressed: () => _escalate(context, ref),
-          ),
-        ),
+        if (ref.watch(sandboxConfiguredProvider))
+          Center(
+            child: EngravedButton(
+              label: 'Deeper analysis in the sandbox',
+              icon: Icons.travel_explore,
+              onPressed: () => _escalate(context, ref),
+            ),
+          )
+        else
+          const SandboxUnavailableNotice(),
         const SizedBox(height: 8),
         Text(
           'A quick check describes warning signs visible without executing the page. '

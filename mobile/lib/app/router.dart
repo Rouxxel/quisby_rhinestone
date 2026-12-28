@@ -29,7 +29,10 @@ GoRouter buildRouter({String initialLocation = AppRoutes.scanner}) => GoRouter(
     GoRoute(path: AppRoutes.scanner, builder: (context, state) => const ScannerScreen()),
     GoRoute(
       path: AppRoutes.analysis,
-      builder: (context, state) => AnalysisReportScreen(request: state.extra! as AnalysisRequest),
+      builder: (context, state) {
+        final request = state.extra;
+        return AnalysisReportScreen(request: request is AnalysisRequest ? request : null);
+      },
     ),
     GoRoute(
       path: AppRoutes.quickCheck,

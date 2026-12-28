@@ -365,11 +365,14 @@ class _UrlActions extends ConsumerWidget {
             const SizedBox(height: 8),
           ],
           if (report == null || _staticOnly) ...[
-            GiltButton(
-              label: 'Analyze in sandbox',
-              icon: Icons.travel_explore,
-              onPressed: () => _analyze(context, ref, uri),
-            ),
+            if (ref.watch(sandboxConfiguredProvider))
+              GiltButton(
+                label: 'Analyze in sandbox',
+                icon: Icons.travel_explore,
+                onPressed: () => _analyze(context, ref, uri),
+              )
+            else
+              const SandboxUnavailableNotice(),
             const SizedBox(height: 8),
           ],
           if (handoff != null) ...[

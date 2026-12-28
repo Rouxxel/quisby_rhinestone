@@ -4,9 +4,12 @@ import 'dart:io';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:quisby_rhinestone/core/config/app_config.dart';
+import 'package:quisby_rhinestone/core/providers.dart';
 import 'package:quisby_rhinestone/data/providers.dart';
 import 'package:quisby_rhinestone/design/ornaments/ornaments.dart';
 import 'package:quisby_rhinestone/design/theme.dart';
+import 'package:quisby_rhinestone/features/analysis/analysis_controller.dart';
 import 'package:quisby_rhinestone/features/analysis/indicator_catalog.dart';
 import 'package:quisby_rhinestone/features/quick_check/quick_check_controller.dart';
 import 'package:quisby_rhinestone/features/quick_check/quick_check_report_screen.dart';
@@ -64,8 +67,13 @@ void main() {
     Widget? home,
     VoidCallback? onInspect,
     Future<QuickCheckOutcome> Function()? inspectOverride,
+    bool sandboxConfigured = false,
   }) => ProviderScope(
     overrides: [
+      appConfigProvider.overrideWithValue(
+        AppConfig.parse(environment: 'production', apiBaseUrl: sandboxConfigured ? 'https://sandbox.example' : null),
+      ),
+      analysisTransportProvider.overrideWith((ref) => throw StateError('Quick Check requested remote transport')),
       indicatorCatalogProvider.overrideWith((ref) async => catalog),
       quickCheckServiceFactoryProvider.overrideWithValue(
         ({required catalog, required urlhausAuthKey}) =>
@@ -157,7 +165,7 @@ void main() {
   });
 
   testWidgets('completed report shows the static tier banner, verdict, and escalation offer', (tester) async {
-    await tester.pumpWidget(app(sampleReport()));
+    await tester.pumpWidget(app(sampleReport(), sandboxConfigured: true));
     await settle(tester, done: () => tester.any(find.byKey(const Key('static-tier-banner'))));
 
     // The honest tier labeling is always visible
@@ -172,6 +180,38 @@ void main() {
     expect(find.text('Deeper analysis in the sandbox'), findsOneWidget);
     // No screenshot section exists in the static tier
     expect(find.text('What the page looked like'), findsNothing);
+
+    final escalation = find.text('Deeper analysis in the sandbox');
+    await Scrollable.ensureVisible(tester.element(escalation), alignment: 0.5);
+    await tester.pump();
+    await tester.tap(escalation);
+    await tester.pumpAndSettle();
+    expect(find.text('Analyze in a remote sandbox?'), findsOneWidget);
+    await tester.tap(find.text('Not now'));
+    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsNothing);
+  });
+
+  testWidgets('standalone Quick Check completes and reports that sandbox analysis is unavailable', (tester) async {
+    tester.view
+      ..physicalSize = const Size(390, 844)
+      ..devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    var inspections = 0;
+    await tester.pumpWidget(app(sampleReport(), onInspect: () => inspections++));
+    await settle(tester, done: () => tester.any(find.byKey(const Key('static-tier-banner'))));
+
+    expect(inspections, 1);
+    expect(find.byKey(const Key('static-tier-banner')), findsOneWidget);
+    expect(find.textContaining('Risk score 50/100'), findsOneWidget);
+    final unavailable = find.text('Sandbox unavailable');
+    await Scrollable.ensureVisible(tester.element(unavailable), alignment: 0.5);
+    await tester.pump();
+    expect(unavailable.hitTestable(), findsOneWidget);
+    await tester.tap(unavailable);
+    await tester.pumpAndSettle();
+    expect(find.text('Deeper analysis in the sandbox'), findsNothing);
+    expect(find.byType(AlertDialog), findsNothing);
   });
 
   testWidgets('completed reports label validated hostname forms and their redirect hop', (tester) async {
