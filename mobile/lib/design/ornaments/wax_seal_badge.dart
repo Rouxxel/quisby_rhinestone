@@ -83,22 +83,13 @@ class _WaxSealBadgeState extends State<WaxSealBadge> with SingleTickerProviderSt
                   Icon(WaxSealBadge.iconFor(widget.level), color: onColor, size: widget.size * 0.26),
                   const SizedBox(height: 2),
                   Flexible(
-                    // Wraps within the seal first; only scales down when text is very large
-                    child: FittedBox(
-                      fit: BoxFit.scaleDown,
-                      child: SizedBox(
-                        width: widget.size * 0.72,
-                        child: Text(
-                          WaxSealBadge.sealTextFor(widget.level).toUpperCase(),
-                          textAlign: TextAlign.center,
-                          maxLines: 3,
-                          style: theme.textTheme.labelSmall?.copyWith(
-                            color: onColor,
-                            fontSize: widget.size * 0.11,
-                            height: 1.1,
-                            letterSpacing: 0.3,
-                          ),
-                        ),
+                    child: _engraving(
+                      context,
+                      (theme.textTheme.labelSmall ?? const TextStyle()).copyWith(
+                        color: onColor,
+                        fontSize: widget.size * 0.11,
+                        height: 1.1,
+                        letterSpacing: 0.3,
                       ),
                     ),
                   ),
@@ -107,6 +98,34 @@ class _WaxSealBadgeState extends State<WaxSealBadge> with SingleTickerProviderSt
             ),
           ),
         ),
+      ),
+    );
+  }
+
+  Widget _engraving(BuildContext context, TextStyle style) {
+    final text = WaxSealBadge.sealTextFor(widget.level).toUpperCase();
+    final measurementStyle = DefaultTextStyle.of(context).style
+        .merge(style)
+        .copyWith(
+          fontWeight: MediaQuery.boldTextOf(context) ? FontWeight.bold : null,
+          letterSpacing: MediaQuery.maybeLetterSpacingOverrideOf(context),
+          wordSpacing: MediaQuery.maybeWordSpacingOverrideOf(context),
+        );
+    final painter = TextPainter(
+      text: TextSpan(text: text, style: measurementStyle),
+      textDirection: Directionality.of(context),
+      textScaler: MediaQuery.textScalerOf(context),
+      locale: Localizations.maybeLocaleOf(context),
+    )..layout();
+    final wholeWordWidth = painter.minIntrinsicWidth.ceilToDouble();
+    painter.dispose();
+
+    // Give each word room before wrapping, then fit the engraving within the seal.
+    return FittedBox(
+      fit: BoxFit.scaleDown,
+      child: SizedBox(
+        width: math.max(widget.size * 0.72, wholeWordWidth),
+        child: Text(text, textAlign: TextAlign.center, maxLines: 3, style: style),
       ),
     );
   }

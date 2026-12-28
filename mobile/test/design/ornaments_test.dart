@@ -1,3 +1,4 @@
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:quisby_rhinestone/core/risk_level.dart';
@@ -18,6 +19,52 @@ void main() {
         expect(find.bySemanticsLabel('Verdict: ${WaxSealBadge.labelFor(level)}'), findsOneWidget);
         expect(find.byIcon(WaxSealBadge.iconFor(level)), findsOneWidget);
       });
+    }
+
+    for (final textScale in [1.0, 1.2, 2.0]) {
+      for (final level in RiskLevel.values) {
+        testWidgets('fits whole words for ${level.name} on a 320dp phone at ${textScale}x', (tester) async {
+          tester.view.physicalSize = const Size(320, 760);
+          tester.view.devicePixelRatio = 1;
+          addTearDown(tester.view.reset);
+          await tester.pumpWidget(
+            themed(
+              VerdictFrame(level: level, paragraphs: const [DropCapParagraph('Report details')]),
+              textScale: textScale,
+              disableAnimations: true,
+            ),
+          );
+          await tester.pumpAndSettle();
+
+          final label = WaxSealBadge.sealTextFor(level).toUpperCase();
+          final engraving = find.byWidgetPredicate(
+            (widget) => widget is RichText && widget.text.toPlainText() == label,
+          );
+          final paragraph = tester.renderObject<RenderParagraph>(engraving);
+          final seal = tester.getRect(find.byType(WaxSealBadge));
+          final content = seal.deflate(seal.shortestSide * 0.14 - 0.01);
+          final icon = tester.getRect(find.byIcon(WaxSealBadge.iconFor(level)));
+          final bounds = tester.getRect(engraving);
+          expect(content.contains(bounds.topLeft) && content.contains(bounds.bottomRight), isTrue);
+          expect(bounds.top, greaterThanOrEqualTo(icon.bottom));
+
+          var start = 0;
+          for (final word in label.split(' ')) {
+            final boxes = paragraph.getBoxesForSelection(
+              TextSelection(baseOffset: start, extentOffset: start + word.length),
+            );
+            expect(boxes, hasLength(1), reason: '$word must stay on one line');
+
+            for (var i = start; i < start + word.length; i++) {
+              final glyph = paragraph.getBoxesForSelection(TextSelection(baseOffset: i, extentOffset: i + 1));
+              expect(glyph, hasLength(1), reason: '${label[i]} at index $i must be visible');
+            }
+            start += word.length + 1;
+          }
+          expect(find.bySemanticsLabel('Verdict: ${WaxSealBadge.labelFor(level)}'), findsOneWidget);
+          expect(tester.takeException(), isNull);
+        });
+      }
     }
 
     testWidgets('stamp animation runs normally', (tester) async {
