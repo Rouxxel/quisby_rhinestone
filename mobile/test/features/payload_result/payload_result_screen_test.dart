@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
@@ -60,10 +62,11 @@ class _OfflineAnalysis implements AnalysisTransport {
   Future<AnalysisScreenshot?> fetchScreenshot(String analysisId) => throw StateError('No analysis was submitted');
 }
 
-ScanResult _scan(String raw) => ScanResult(
+ScanResult _scan(String raw, {Uint8List? snapshot}) => ScanResult(
   payload: PayloadClassifier.classify(raw),
   scannedAt: DateTime.utc(2026, 11, 30),
   source: ScanSource.camera,
+  snapshot: snapshot,
 );
 
 Future<RecordingLauncher> _show(
@@ -73,12 +76,13 @@ Future<RecordingLauncher> _show(
   ValueNotifier<ScanResult>? liveScan,
   bool offline = false,
   bool launcherAvailable = true,
+  Uint8List? snapshot,
 }) async {
   final launcher = RecordingLauncher(available: launcherAvailable);
   tester.view.physicalSize = viewport;
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
-  final result = _scan(raw);
+  final result = _scan(raw, snapshot: snapshot);
   final router = GoRouter(
     routes: [
       GoRoute(
@@ -195,8 +199,11 @@ void main() {
       expect(find.textContaining('fixture-secret'), findsNothing);
       expect(find.textContaining('fixture-user'), findsNothing);
       expect(launcher.opened, isEmpty);
-      if (find.text('Copy').evaluate().isNotEmpty) {
-        await tester.tap(find.text('Copy'));
+      expect(find.text('Copy full link'), findsNothing);
+      if (raw.contains('invalid host')) {
+        expect(find.text('Copy redacted link'), findsNothing);
+      } else {
+        await tester.tap(find.text('Copy redacted link'));
         await tester.pump();
         expect(launcher.copied, ['https://website.example/menu']);
       }
@@ -318,30 +325,142 @@ void main() {
     expect(launcher.opened, isEmpty);
   });
 
-  testWidgets('Wi-Fi password is hidden until revealed and never opens anything', (tester) async {
-    final launcher = await _show(tester, 'WIFI:T:WPA;S:Cafe;P:s3cr3t;;');
-    expect(find.text('s3cr3t'), findsNothing);
+  testWidgets('Wi-Fi hides the password and snapshot, and requires consent to reveal or copy', (tester) async {
+    const password = 'fixture-wifi-password';
+    final launcher = await _show(tester, 'WIFI:T:WPA;S:Cafe;P:$password;;', snapshot: await tester.runAsync(pngBytes));
+    expect(find.text(password), findsNothing);
+    expect(
+      find.byWidgetPredicate((widget) => widget is Image && widget.semanticLabel == 'Scanned QR code'),
+      findsNothing,
+    );
     expect(find.text(Redaction.mask), findsOneWidget);
     await tester.tap(find.text('Reveal sensitive details'));
-    await tester.pump();
-    expect(find.text('s3cr3t'), findsOneWidget);
+    await tester.pumpAndSettle();
+    expect(find.text(password), findsNothing);
+    expect(find.text('These details will be visible on your screen.'), findsOneWidget);
+    await tester.tap(_inDialog('Reveal'));
+    await tester.pumpAndSettle();
+    final revealed = find.text(password);
+    expect(revealed, findsOneWidget);
+    expect(tester.widget(revealed), isA<Text>());
+    expect(launcher.copied, isEmpty);
     await tester.tap(find.text('Hide sensitive details'));
-    await tester.pump();
-    expect(find.text('s3cr3t'), findsNothing);
+    await tester.pumpAndSettle();
+    expect(find.text(password), findsNothing);
+
     await tester.tap(find.text('Copy password'));
-    await tester.pump();
-    expect(launcher.copied, ['s3cr3t']);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('system clipboard'), findsOneWidget);
+    expect(find.text(password), findsNothing);
+    expect(launcher.copied, isEmpty);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(launcher.copied, isEmpty);
+
+    await tester.tap(find.text('Copy password'));
+    await tester.pumpAndSettle();
+    await tester.tap(_inDialog('Copy password'));
+    await tester.pumpAndSettle();
+    expect(launcher.copied, [password]);
     expect(launcher.opened, isEmpty);
   });
 
-  testWidgets('token parameters are masked until revealed', (tester) async {
-    await _show(tester, 'https://a.test/reset\u2029?token=abc123');
-    expect(find.textContaining('abc123'), findsNothing);
+  testWidgets('copying a link defaults to redacted query, path and fragment credentials', (tester) async {
+    const raw =
+        'https://a.test/magic-link/fixture-path?keep=ok&%74oken=fixture-query'
+        '#/callback?access_token=fixture-fragment';
+    const expected =
+        'https://a.test/magic-link/${Redaction.mask}?keep=ok&token=${Redaction.mask}'
+        '#/callback?access_token=${Redaction.mask}';
+    final launcher = await _show(tester, raw, snapshot: await tester.runAsync(pngBytes));
+    expect(find.textContaining('fixture-'), findsNothing);
+    expect(
+      find.byWidgetPredicate((widget) => widget is Image && widget.semanticLabel == 'Scanned QR code'),
+      findsNothing,
+    );
+    expect(find.text(expected), findsOneWidget);
+
+    await tester.tap(find.text('Copy redacted link'));
+    await tester.pumpAndSettle();
+    expect(launcher.copied, [expected]);
+
+    await tester.tap(find.text('Copy full link'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('system clipboard'), findsOneWidget);
+    expect(find.textContaining('fixture-'), findsNothing);
+    expect(launcher.copied, [expected]);
+    await tester.tap(_inDialog('Copy full link'));
+    await tester.pumpAndSettle();
+    expect(launcher.copied, [expected, raw]);
+  });
+
+  testWidgets('URL reveal still exposes hidden formatting characters safely', (tester) async {
+    await _show(tester, 'https://a.test/reset\u2029?token=fixture-query');
+    expect(find.textContaining('fixture-query'), findsNothing);
     expect(find.textContaining('[U+2029]'), findsOneWidget);
     await tester.tap(find.text('Reveal sensitive details'));
-    await tester.pump();
-    expect(find.textContaining('abc123'), findsOneWidget);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('fixture-query'), findsNothing);
+    await tester.tap(find.text('Reveal sensitive details'));
+    await tester.pumpAndSettle();
+    await tester.tap(_inDialog('Reveal'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('fixture-query'), findsOneWidget);
     expect(find.textContaining('[U+2029]'), findsOneWidget);
+  });
+
+  testWidgets('raw clipboard confirmation expires when the scan changes', (tester) async {
+    final first = _scan('https://a.test/?token=fixture-first');
+    final liveScan = ValueNotifier(first);
+    addTearDown(liveScan.dispose);
+    final launcher = await _show(tester, first.payload.raw, liveScan: liveScan);
+    await tester.tap(find.text('Copy full link'));
+    await tester.pumpAndSettle();
+    liveScan.value = _scan('https://b.test/?token=fixture-replacement');
+    await tester.pumpAndSettle();
+    await tester.tap(_inDialog('Copy full link'));
+    await tester.pumpAndSettle();
+    expect(launcher.copied, isEmpty);
+  });
+
+  testWidgets('authenticator setup and migration payloads have no raw preview or clipboard action', (tester) async {
+    final snapshot = await tester.runAsync(pngBytes);
+    for (final raw in [
+      'otpauth://totp/Example?secret=fixture-otp',
+      'OTPAUTH-MIGRATION://offline?data=fixture-transfer',
+    ]) {
+      final launcher = await _show(tester, raw, snapshot: snapshot);
+      expect(find.text(Redaction.otpPreview), findsWidgets);
+      expect(find.textContaining('fixture-'), findsNothing);
+      expect(find.textContaining('Copy'), findsNothing);
+      expect(find.text('Reveal sensitive details'), findsNothing);
+      expect(
+        find.byWidgetPredicate((widget) => widget is Image && widget.semanticLabel == 'Scanned QR code'),
+        findsNothing,
+      );
+      expect(launcher.copied, isEmpty);
+    }
+  });
+
+  test('ordinary parameters survive while ambiguous and undecodable credential fields are hidden', () {
+    final uri = Uri.parse(
+      'https://a.test/reset/fixture-path?token=fixture-first;fixture-tail&keep=ok'
+      '#%FF=fixture-malformed',
+    );
+    expect(
+      Redaction.url(uri),
+      'https://a.test/reset/${Redaction.mask}?${Redaction.mask}&keep=ok#%FF=${Redaction.mask}',
+    );
+  });
+
+  testWidgets('copying text with a credential-bearing link masks the embedded credential', (tester) async {
+    final launcher = await _show(tester, 'Invite: see https://a.test/#token=fixture-embedded');
+    expect(find.textContaining('fixture-embedded'), findsNothing);
+    await tester.tap(find.text('Copy redacted text'));
+    await tester.pumpAndSettle();
+    expect(launcher.copied, ['Invite: see https://a.test/#token=${Redaction.mask}']);
   });
 
   testWidgets('each supported action names its destination and opens the exact URI once', (tester) async {

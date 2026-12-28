@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:quisby_rhinestone/app/app.dart';
 import 'package:quisby_rhinestone/app/router.dart';
 import 'package:quisby_rhinestone/core/config/app_config.dart';
+import 'package:quisby_rhinestone/core/external_actions.dart';
 import 'package:quisby_rhinestone/core/providers.dart';
 import 'package:quisby_rhinestone/data/local_settings.dart';
 import 'package:quisby_rhinestone/data/providers.dart';
@@ -14,6 +15,7 @@ import 'package:quisby_rhinestone/features/analysis/analysis_controller.dart';
 import 'package:quisby_rhinestone/features/history/history_detail_screen.dart';
 import 'package:quisby_rhinestone/features/history/history_screen.dart';
 import 'package:quisby_rhinestone/features/payload_result/payload.dart';
+import 'package:quisby_rhinestone/features/payload_result/redaction.dart';
 import 'package:quisby_rhinestone/features/quick_check/quick_check_controller.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:shared_preferences_platform_interface/in_memory_shared_preferences_async.dart';
@@ -31,7 +33,12 @@ void main() {
   });
   tearDown(() => t.dispose());
 
-  Future<void> open(WidgetTester tester, String location, {bool captureActions = false}) async {
+  Future<void> open(
+    WidgetTester tester,
+    String location, {
+    bool captureActions = false,
+    ExternalLauncher? launcher,
+  }) async {
     tester.view.physicalSize = const Size(900, 2400);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
@@ -69,6 +76,7 @@ void main() {
             databaseProvider.overrideWithValue(t.db),
             scanRepositoryProvider.overrideWithValue(t.repository),
             storageServiceProvider.overrideWithValue(t.storage),
+            if (launcher != null) externalLauncherProvider.overrideWithValue(launcher),
           ],
           child: router == null
               ? QuisbyRhinestoneApp(initialLocation: location)
@@ -115,6 +123,92 @@ void main() {
       await settle(tester);
       expect(find.text('Wi-Fi: Lobby'), findsOneWidget);
       expect(find.text('https://older.test/'), findsNothing);
+    });
+
+    testWidgets('history list masks authenticator codes and credentials in legacy previews', (tester) async {
+      await tester.runAsync(() async {
+        await t.repository.saveScan(t.scan('otpauth://totp/Demo?secret=fixture-otp'));
+        final id = await t.repository.saveScan(t.scan('https://safe.example/'));
+        await t.db.update(
+          'scan_entries',
+          {'payload_preview': 'https://safe.example/#/callback?token=fixture-legacy'},
+          where: 'id = ?',
+          whereArgs: [id],
+        );
+      });
+      await open(tester, AppRoutes.history);
+      await settle(tester);
+      expect(find.text(Redaction.otpPreview), findsOneWidget);
+      expect(find.text('https://safe.example/#/callback?token=${Redaction.mask}'), findsOneWidget);
+      expect(find.textContaining('fixture-'), findsNothing);
+    });
+
+    testWidgets('historical credential links only copy a redacted destination', (tester) async {
+      const raw = 'https://safe.example/?token=fixture-history&view=ok';
+      const safe = 'https://safe.example/?token=${Redaction.mask}&view=ok';
+      final launcher = _ClipboardRecorder();
+      final id = (await tester.runAsync(() async {
+        final scan = await t.repository.saveScan(t.scan(raw, snapshot: await pngBytes()));
+        await t.db.update(
+          'scan_entries',
+          {'payload_preview': raw, 'payload_sensitive': 0},
+          where: 'id = ?',
+          whereArgs: [scan],
+        );
+        return scan;
+      }))!;
+      await open(tester, '/history/$id', launcher: launcher);
+      await settle(tester);
+      expect(find.text(safe), findsOneWidget);
+      expect(find.textContaining('fixture-history'), findsNothing);
+      expect(
+        find.byWidgetPredicate((widget) => widget is Image && widget.semanticLabel == 'Saved QR code'),
+        findsNothing,
+      );
+      expect(find.text('Copy full link'), findsNothing);
+      await tester.tap(find.text('Copy redacted link'));
+      await tester.pumpAndSettle();
+      expect(launcher.copied, [safe]);
+    });
+
+    testWidgets('redacted history records cannot reveal or copy their original credentials', (tester) async {
+      final launcher = _ClipboardRecorder();
+      final id = (await tester.runAsync(() async {
+        final scan = await t.repository.saveScan(
+          t.scan('WIFI:T:WPA;S:Demo;P:fixture-wifi;;', snapshot: await pngBytes()),
+        );
+        expect((await t.repository.detail(scan))!.payloadFull, isNull);
+        return scan;
+      }))!;
+      await open(tester, '/history/$id', launcher: launcher);
+      await settle(tester);
+      expect(find.text('Wi-Fi: Demo'), findsOneWidget);
+      expect(find.textContaining('fixture-wifi'), findsNothing);
+      expect(
+        find.byWidgetPredicate((widget) => widget is Image && widget.semanticLabel == 'Saved QR code'),
+        findsNothing,
+      );
+      expect(find.textContaining('Copy'), findsNothing);
+      expect(find.textContaining('Reveal'), findsNothing);
+      expect(launcher.copied, isEmpty);
+    });
+
+    testWidgets('a saved authenticator QR hides its account setup and snapshot', (tester) async {
+      final id = (await tester.runAsync(() async {
+        return await t.repository.saveScan(
+          t.scan('otpauth://hotp/Demo?secret=fixture-otp', snapshot: await pngBytes()),
+        );
+      }))!;
+      await open(tester, '/history/$id');
+      await settle(tester);
+      expect(find.text(Redaction.otpPreview), findsOneWidget);
+      expect(find.textContaining('fixture-otp'), findsNothing);
+      expect(
+        find.byWidgetPredicate((widget) => widget is Image && widget.semanticLabel == 'Saved QR code'),
+        findsNothing,
+      );
+      expect(find.textContaining('Copy'), findsNothing);
+      expect(find.textContaining('Reveal'), findsNothing);
     });
 
     testWidgets('empty history explains itself', (tester) async {
@@ -430,6 +524,16 @@ void main() {
     expect(id, isNull);
     expect(await tester.runAsync(() => t.repository.count()), 0);
   });
+}
+
+class _ClipboardRecorder implements ExternalLauncher {
+  final copied = <String>[];
+
+  @override
+  Future<void> copy(String text) async => copied.add(text);
+
+  @override
+  Future<bool> open(Uri uri) async => false;
 }
 
 class _CapturedDestination extends StatelessWidget {
