@@ -82,8 +82,6 @@ class FetchEvidence {
 
   /// Transport-level failure description, when the page could not be fetched at all.
   final String? error;
-
-  bool get pageLoaded => html != null || (finalStatus != null && finalStatus! < 400 && error == null);
 }
 
 /// Certificate probe result, separated so tests can inject it.
