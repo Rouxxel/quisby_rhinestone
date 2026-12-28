@@ -249,7 +249,7 @@ class _ExportScreenState extends ConsumerState<ExportScreen> {
                 padding: const EdgeInsets.only(bottom: 12),
                 child: Text(_message!, textAlign: TextAlign.center),
               ),
-            if (_busy)
+            if (_busy && ModalRoute.isCurrentOf(context) != false)
               const Padding(
                 padding: EdgeInsets.only(bottom: 12),
                 child: Center(child: SizedBox(width: 24, height: 24, child: CircularProgressIndicator(strokeWidth: 2))),
