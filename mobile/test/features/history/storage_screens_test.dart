@@ -43,6 +43,7 @@ void main() {
     ExternalLauncher? launcher,
     QuickCheckOutcome? quickCheckOutcome,
     Size size = const Size(900, 2400),
+    bool sandboxConfigured = true,
   }) async {
     tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1;
@@ -75,8 +76,15 @@ void main() {
         ProviderScope(
           overrides: [
             appConfigProvider.overrideWithValue(
-              AppConfig.parse(environment: 'development', apiBaseUrl: 'http://localhost:8000'),
+              AppConfig.parse(
+                environment: 'development',
+                apiBaseUrl: sandboxConfigured ? 'http://localhost:8000' : null,
+              ),
             ),
+            if (!sandboxConfigured)
+              analysisTransportProvider.overrideWith(
+                (ref) => throw StateError('Standalone History requested transport'),
+              ),
             appDirectoriesProvider.overrideWithValue(t.directories),
             databaseProvider.overrideWithValue(t.db),
             scanRepositoryProvider.overrideWithValue(t.repository),
@@ -376,6 +384,33 @@ void main() {
       expect(find.text('Copy'), findsOneWidget);
       // The actions sit at the top, above the content and everything after it
       expect(tester.getRect(find.text('Copy')).bottom, lessThan(tester.getRect(find.text('Content')).top));
+    });
+
+    testWidgets('standalone detail shows sandbox availability and keeps local actions', (tester) async {
+      const url = 'https://fresh.example/';
+      final id = (await tester.runAsync(() async {
+        await LocalSettingsStore(SharedPreferencesAsync())
+            .save(const LocalSettings(quickCheckDisclosureAccepted: true));
+        return await t.repository.saveScan(t.scan(url));
+      }))!;
+      await open(tester, '/history/$id', sandboxConfigured: false, captureActions: true, size: const Size(390, 844));
+      await settle(tester);
+
+      final unavailable = find.text('Sandbox unavailable');
+      await tester.ensureVisible(unavailable);
+      await tester.tap(unavailable);
+      await tester.pumpAndSettle();
+      expect(unavailable.hitTestable(), findsOneWidget);
+      expect(find.text('Analyze in sandbox'), findsNothing);
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(find.text('Open in browser'), findsOneWidget);
+
+      final quickCheck = find.text('Quick check');
+      await Scrollable.ensureVisible(tester.element(quickCheck), alignment: 0.5);
+      await tester.pump();
+      await tester.tap(quickCheck);
+      await settle(tester);
+      expect(find.text('Requested URL: $url'), findsOneWidget);
     });
 
     testWidgets('history preview and both analysis routes use the same canonical destination', (tester) async {

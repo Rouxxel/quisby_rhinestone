@@ -5,7 +5,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:quisby_rhinestone/app/router.dart';
+import 'package:quisby_rhinestone/core/config/app_config.dart';
 import 'package:quisby_rhinestone/core/external_actions.dart';
+import 'package:quisby_rhinestone/core/providers.dart';
 import 'package:quisby_rhinestone/data/local_settings.dart';
 import 'package:quisby_rhinestone/data/providers.dart';
 import 'package:quisby_rhinestone/design/theme.dart';
@@ -74,6 +76,7 @@ Future<RecordingLauncher> _show(
   String raw, {
   Size viewport = const Size(800, 2400),
   ValueNotifier<ScanResult>? liveScan,
+  bool sandboxConfigured = true,
   bool offline = false,
   bool launcherAvailable = true,
   Uint8List? snapshot,
@@ -114,7 +117,12 @@ Future<RecordingLauncher> _show(
   await tester.pumpWidget(
     ProviderScope(
       overrides: [
+        appConfigProvider.overrideWithValue(
+          AppConfig.parse(environment: 'development', apiBaseUrl: sandboxConfigured ? 'http://10.0.2.2:8000' : null),
+        ),
         externalLauncherProvider.overrideWithValue(launcher),
+        if (!sandboxConfigured)
+          analysisTransportProvider.overrideWith((ref) => throw StateError('Standalone scan requested transport')),
         if (offline) ...[
           indicatorCatalogProvider.overrideWith((ref) async => const IndicatorCatalog({})),
           quickCheckServiceFactoryProvider.overrideWithValue(
@@ -185,6 +193,30 @@ void main() {
     await tester.tap(_inDialog('Open in browser'));
     await tester.pumpAndSettle();
     expect(launcher.opened, [Uri.parse(canonical)]);
+  });
+
+  testWidgets('standalone scan keeps Quick Check and browser handoff available', (tester) async {
+    const url = 'https://example.com/menu';
+    final launcher = await _show(tester, url, sandboxConfigured: false, viewport: const Size(390, 844));
+
+    final unavailable = find.text('Sandbox unavailable');
+    expect(unavailable.hitTestable(), findsOneWidget);
+    expect(find.text('Analyze in sandbox'), findsNothing);
+    await tester.tap(unavailable);
+    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsNothing);
+
+    await tester.tap(find.text('Quick check'));
+    await tester.pumpAndSettle();
+    expect(find.text('Check this link on this device?'), findsOneWidget);
+    await tester.tap(find.text('Not now'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Open in browser'));
+    await tester.pumpAndSettle();
+    await tester.tap(_inDialog('Open in browser'));
+    await tester.pumpAndSettle();
+    expect(launcher.opened, [Uri.parse(url)]);
   });
 
   testWidgets('unsafe authority and userinfo cannot be launched or analyzed', (tester) async {
@@ -569,6 +601,7 @@ void main() {
             externalLauncherProvider.overrideWithValue(launcher),
             artifactStoreProvider.overrideWithValue(storage.artifacts),
             scanRepositoryProvider.overrideWithValue(storage.repository),
+            appConfigProvider.overrideWithValue(AppConfig.fromEnvironment()),
           ],
           child: MaterialApp(
             theme: VictorianTheme.light(),

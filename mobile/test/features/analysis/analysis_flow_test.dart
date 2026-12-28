@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:quisby_rhinestone/app/router.dart';
 import 'package:quisby_rhinestone/core/config/app_config.dart';
 import 'package:quisby_rhinestone/core/providers.dart';
 import 'package:quisby_rhinestone/core/risk_level.dart';
@@ -55,6 +56,8 @@ final AnalysisSnapshot completedReport = snap('completed', {
 
 class FakeTransport implements AnalysisTransport {
   int submissions = 0;
+  int watches = 0;
+  Future<void>? submitGate;
   AnalysisApiException? submitError;
   late StreamController<AnalysisSnapshot> statuses;
   AnalysisScreenshot? screenshot;
@@ -62,6 +65,7 @@ class FakeTransport implements AnalysisTransport {
   @override
   Future<AnalysisSubmission> submit(String url) async {
     submissions++;
+    await submitGate;
     if (submitError != null) {
       throw submitError!;
     }
@@ -70,7 +74,10 @@ class FakeTransport implements AnalysisTransport {
   }
 
   @override
-  Stream<AnalysisSnapshot> watchStatus(String analysisId) => statuses.stream;
+  Stream<AnalysisSnapshot> watchStatus(String analysisId) {
+    watches++;
+    return statuses.stream;
+  }
 
   @override
   Future<AnalysisScreenshot?> fetchScreenshot(String analysisId) async => screenshot;
@@ -79,28 +86,48 @@ class FakeTransport implements AnalysisTransport {
 void main() {
   late TestStorage t;
   late FakeTransport transport;
+  late int transportReads;
 
   setUp(() async {
     SharedPreferencesAsyncPlatform.instance = InMemorySharedPreferencesAsync.empty();
     t = await TestStorage.create();
     transport = FakeTransport()..screenshot = AnalysisScreenshot(await pngBytes(width: 20, height: 10), 'image/png');
+    transportReads = 0;
   });
   tearDown(() => t.dispose());
 
-  List<Override> overrides() => [
+  List<Override> overrides({bool sandboxConfigured = true}) => [
     appConfigProvider.overrideWithValue(
-      AppConfig.parse(environment: 'development', apiBaseUrl: 'http://localhost:8000'),
+      AppConfig.parse(environment: 'production', apiBaseUrl: sandboxConfigured ? 'https://sandbox.example' : null),
     ),
     appDirectoriesProvider.overrideWithValue(t.directories),
     databaseProvider.overrideWithValue(t.db),
     scanRepositoryProvider.overrideWithValue(t.repository),
-    analysisTransportProvider.overrideWithValue(transport),
+    analysisTransportProvider.overrideWith((ref) {
+      transportReads++;
+      return transport;
+    }),
     indicatorCatalogProvider.overrideWith(
       (ref) async => IndicatorCatalog.fromJson(File('assets/catalog/indicator_catalog.json').readAsStringSync()),
     ),
   ];
 
   group('controller', () {
+    test('standalone start and retry never instantiate the remote transport', () async {
+      final container = ProviderContainer(overrides: overrides(sandboxConfigured: false));
+      addTearDown(container.dispose);
+      final provider = analysisControllerProvider(const AnalysisRequest(url: url));
+      final controller = container.read(provider.notifier);
+
+      expect(container.read(provider).phase, AnalysisPhase.unavailable);
+      await controller.start();
+      await controller.retry();
+      expect(container.read(provider).phase, AnalysisPhase.unavailable);
+      expect(transportReads, 0);
+      expect(transport.submissions, 0);
+      expect(transport.watches, 0);
+    });
+
     test('completes, fetches the screenshot, saves the report copy, and records events', () async {
       final entryId = await t.repository.saveScan(t.scan(url));
       final container = ProviderContainer(overrides: overrides());
@@ -214,11 +241,14 @@ void main() {
   });
 
   group('screens', () {
-    Future<void> showScreen(WidgetTester tester, Widget child) async {
+    Future<void> showScreen(WidgetTester tester, Widget child, {bool disclosureAccepted = false}) async {
       tester.view.physicalSize = const Size(900, 3000);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);
       await tester.runAsync(() async {
+        if (disclosureAccepted) {
+          await LocalSettingsStore(SharedPreferencesAsync()).save(const LocalSettings(remoteDisclosureAccepted: true));
+        }
         await tester.pumpWidget(
           ProviderScope(
             overrides: overrides(),
@@ -233,12 +263,103 @@ void main() {
       await tester.pump();
     }
 
+    for (final configured in [false, true]) {
+      testWidgets('direct route without a request is guarded when sandbox configured is $configured', (tester) async {
+        final router = buildRouter(initialLocation: AppRoutes.analysis);
+        addTearDown(router.dispose);
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: overrides(sandboxConfigured: configured),
+            child: MaterialApp.router(theme: VictorianTheme.light(), routerConfig: router),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(
+          find.text(configured ? 'Scan a web link or choose one from History to analyze it.' : 'Sandbox unavailable'),
+          findsOneWidget,
+        );
+        expect(find.byType(GildedHourglass), findsNothing);
+        expect(find.byType(AlertDialog), findsNothing);
+        expect(transportReads, 0);
+      });
+    }
+
+    testWidgets('direct analysis route with a request is unavailable in a standalone build', (tester) async {
+      final router = buildRouter()..go(AppRoutes.analysis, extra: const AnalysisRequest(url: url));
+      addTearDown(router.dispose);
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: overrides(sandboxConfigured: false),
+          child: MaterialApp.router(theme: VictorianTheme.light(), routerConfig: router),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Sandbox unavailable'), findsOneWidget);
+      expect(find.byType(GildedHourglass), findsNothing);
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(transportReads, 0);
+      expect(transport.submissions, 0);
+    });
+
+    testWidgets('configured direct analysis requires consent before submitting', (tester) async {
+      transport.submitError = const AnalysisApiException(AnalysisErrorKind.offline);
+      final router = buildRouter()..go(AppRoutes.analysis, extra: const AnalysisRequest(url: url));
+      addTearDown(router.dispose);
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: overrides(),
+          child: MaterialApp.router(theme: VictorianTheme.light(), routerConfig: router),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(transportReads, 0);
+      expect(find.byType(GildedHourglass), findsNothing);
+      expect(find.byType(AlertDialog), findsNothing);
+      await tester.tap(find.text('Analyze in sandbox'));
+      await tester.pumpAndSettle();
+      expect(find.text('Analyze in a remote sandbox?'), findsOneWidget);
+      expect(transportReads, 0);
+
+      await tester.tap(find.text('Not now'));
+      await tester.pumpAndSettle();
+      expect(transportReads, 0);
+
+      await tester.tap(find.text('Analyze in sandbox'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Analyze'));
+      await tester.pumpAndSettle();
+      expect(transport.submissions, 1);
+      expect(transport.watches, 0);
+      expect(find.text('Sandbox unavailable'), findsOneWidget);
+      expect(find.textContaining('No connection to the analysis service'), findsOneWidget);
+      expect(find.byType(GildedHourglass), findsNothing);
+    });
+
     testWidgets('progress, then the full report with catalog explanations and the screenshot as an image', (
       tester,
     ) async {
-      await showScreen(tester, const AnalysisReportScreen(request: AnalysisRequest(url: url)));
+      final acceptance = Completer<void>();
+      transport.submitGate = acceptance.future;
+      await showScreen(
+        tester,
+        const AnalysisReportScreen(request: AnalysisRequest(url: url)),
+        disclosureAccepted: true,
+      );
+      expect(find.text('Sending the link to the sandbox…'), findsOneWidget);
+      expect(find.byType(GildedHourglass), findsNothing);
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(transport.submissions, 1);
+      expect(transport.watches, 0);
+
+      await tester.runAsync(() async {
+        acceptance.complete();
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+      });
       await tester.pump();
       expect(find.byType(GildedHourglass), findsOneWidget);
+      expect(find.text('Waiting for a free sandbox…'), findsOneWidget);
       expect(find.text('Nothing is opened on your phone.'), findsOneWidget);
       expect(transport.submissions, 1);
       await tester.runAsync(() async {
@@ -271,7 +392,11 @@ void main() {
         AnalysisErrorKind.rejected,
         code: 'destination_policy_blocked',
       );
-      await showScreen(tester, const AnalysisReportScreen(request: AnalysisRequest(url: 'https://10.0.0.1/')));
+      await showScreen(
+        tester,
+        const AnalysisReportScreen(request: AnalysisRequest(url: 'https://10.0.0.1/')),
+        disclosureAccepted: true,
+      );
       await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
       await tester.pump();
       expect(find.textContaining('private or prohibited network address'), findsOneWidget);

@@ -15,6 +15,12 @@ Flutter app for Android and iOS that reads QR codes without trusting them. Every
 ```bash
 cd mobile
 flutter pub get
+flutter run
+```
+
+A standard Android Studio run or `flutter run` starts the app in standalone mode with on-device Quick Check. To enable remote analysis on the Android emulator, start the backend and pass its origin explicitly:
+
+```bash
 flutter run --dart-define=APP_ENV=development --dart-define=API_BASE_URL=http://10.0.2.2:8000
 ```
 
@@ -25,11 +31,11 @@ flutter run --dart-define=APP_ENV=development --dart-define=API_BASE_URL=http://
 | Define | Values | Default |
 |---|---|---|
 | `APP_ENV` | `development`, `production` | `development` |
-| `API_BASE_URL` | Origin of the backend API, without a path | `http://10.0.2.2:8000` |
+| `API_BASE_URL` | Origin of the backend API, without a path | Omitted (sandbox unavailable) |
 
 Rules enforced at startup (`lib/core/config/app_config.dart`):
 
-- production builds require `https://`
+- a configured sandbox in a production build requires `https://`
 - plain `http://` is accepted only in development and only for local hosts (loopback, emulator aliases, private networks, `*.local`)
 - the URL must be an origin: no credentials, path, query, or fragment
 

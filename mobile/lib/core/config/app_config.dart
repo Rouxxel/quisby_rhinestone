@@ -5,8 +5,8 @@
 /// flutter build apk --dart-define=APP_ENV=production --dart-define=API_BASE_URL=https://api.example.org
 /// ```
 ///
-/// Production builds must use HTTPS. Plain HTTP is accepted only in development
-/// and only for local hosts (loopback, emulator aliases, private networks).
+/// Remote analysis requires an explicit endpoint. Configured production builds
+/// must use HTTPS. Plain HTTP is accepted only for local development hosts.
 library;
 
 import 'dart:io';
@@ -33,22 +33,25 @@ class ConfigurationException implements Exception {
   String toString() => 'ConfigurationException: $message';
 }
 
-/// Immutable build-time configuration: environment and validated backend origin.
+/// Immutable build-time configuration with an optional validated backend origin.
 class AppConfig {
-  const new({required this.environment, required this.apiBaseUrl});
+  const new({required this.environment, this.apiBaseUrl});
 
   /// Reads `APP_ENV` and `API_BASE_URL` from `--dart-define` values.
   factory fromEnvironment() => AppConfig.parse(
     environment: const String.fromEnvironment('APP_ENV', defaultValue: 'development'),
-    apiBaseUrl: const String.fromEnvironment('API_BASE_URL', defaultValue: defaultDevelopmentApiBaseUrl),
+    apiBaseUrl: const bool.hasEnvironment('API_BASE_URL') ? const String.fromEnvironment('API_BASE_URL') : null,
   );
 
   /// Validates raw values and builds a configuration.
   ///
   /// Throws [ConfigurationException] when the URL is malformed, carries a
   /// path/query/fragment/credentials, or violates the HTTPS rule.
-  factory parse({required String environment, required String apiBaseUrl}) {
+  factory parse({required String environment, required String? apiBaseUrl}) {
     final env = AppEnvironment.parse(environment);
+    if (apiBaseUrl == null) {
+      return AppConfig(environment: env);
+    }
     final uri = Uri.tryParse(apiBaseUrl.trim());
     if (uri == null || !uri.hasScheme || uri.host.isEmpty) {
       throw ConfigurationException('API_BASE_URL "$apiBaseUrl" is not an absolute URL.');
@@ -73,11 +76,8 @@ class AppConfig {
     );
   }
 
-  /// Android emulators reach the host machine at 10.0.2.2.
-  static const defaultDevelopmentApiBaseUrl = 'http://10.0.2.2:8000';
-
   final AppEnvironment environment;
-  final Uri apiBaseUrl;
+  final Uri? apiBaseUrl;
 
   bool get isProduction => environment == AppEnvironment.production;
 

@@ -12,6 +12,9 @@ import 'package:quisby_rhinestone/features/analysis/indicator_catalog.dart';
 
 /// Shows what remote analysis sends; returns `true` once the user agrees.
 Future<bool> ensureRemoteDisclosure(BuildContext context, WidgetRef ref) async {
+  if (!ref.read(sandboxConfiguredProvider)) {
+    return false;
+  }
   final settings = await ref.read(localSettingsProvider.future);
   if (settings.remoteDisclosureAccepted) {
     return true;
@@ -43,18 +46,33 @@ Future<bool> ensureRemoteDisclosure(BuildContext context, WidgetRef ref) async {
       ],
     ),
   );
-  if (accepted != true) {
+  if (accepted != true || !context.mounted) {
     return false;
   }
   await ref.read(localSettingsProvider.notifier).save(settings.copyWith(remoteDisclosureAccepted: true));
   return true;
 }
 
+/// Explains why this build cannot start a remote analysis.
+class SandboxUnavailableNotice extends StatelessWidget {
+  const new({super.key});
+
+  @override
+  Widget build(BuildContext context) => const Card(
+    margin: EdgeInsets.zero,
+    child: ListTile(
+      leading: Icon(Icons.travel_explore),
+      title: Text('Sandbox unavailable'),
+      subtitle: Text('This build needs a sandbox endpoint for remote analysis.'),
+    ),
+  );
+}
+
 /// Consent, progress, and result screen for one remote analysis.
 class AnalysisReportScreen extends ConsumerStatefulWidget {
   const new({required this.request, super.key});
 
-  final AnalysisRequest request;
+  final AnalysisRequest? request;
 
   @override
   ConsumerState<AnalysisReportScreen> createState() => _AnalysisReportScreenState();
@@ -64,33 +82,69 @@ class _AnalysisReportScreenState extends ConsumerState<AnalysisReportScreen> {
   @override
   void initState() {
     super.initState();
-    // Starting is idempotent: re-opening the screen never submits twice
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      unawaited(ref.read(analysisControllerProvider(widget.request).notifier).start());
+      final request = widget.request;
+      if (mounted && request != null && ref.read(sandboxConfiguredProvider)) {
+        unawaited(_startIfDisclosed(request));
+      }
     });
+  }
+
+  Future<void> _startIfDisclosed(AnalysisRequest request) async {
+    final settings = await ref.read(localSettingsProvider.future);
+    if (mounted && settings.remoteDisclosureAccepted) {
+      await ref.read(analysisControllerProvider(request).notifier).start();
+    }
+  }
+
+  Future<void> _requestConsentAndStart(AnalysisRequest request) async {
+    if (await ensureRemoteDisclosure(context, ref) && mounted) {
+      await ref.read(analysisControllerProvider(request).notifier).start();
+    }
   }
 
   @override
   Widget build(BuildContext context) {
-    final state = ref.watch(analysisControllerProvider(widget.request));
+    final configured = ref.watch(sandboxConfiguredProvider);
+    final request = widget.request;
     return Scaffold(
       appBar: AppBar(title: const Text('Sandbox analysis')),
       body: DamaskBackground(
         child: ListView(
           padding: const EdgeInsets.all(16),
-          children: switch (state.phase) {
-            AnalysisPhase.idle || AnalysisPhase.submitting || AnalysisPhase.waiting => [_Progress(state: state)],
-            AnalysisPhase.completed => [_Report(state: state)],
-            AnalysisPhase.failed => [
-              _Failure(
-                state: state,
-                onRetry: () => ref.read(analysisControllerProvider(widget.request).notifier).retry(),
-              ),
-            ],
-          },
+          children: [
+            if (!configured)
+              const SandboxUnavailableNotice()
+            else if (request == null)
+              const Text('Scan a web link or choose one from History to analyze it.')
+            else
+              _analysisBody(request),
+          ],
         ),
       ),
     );
+  }
+
+  Widget _analysisBody(AnalysisRequest request) {
+    final state = ref.watch(analysisControllerProvider(request));
+    return switch (state.phase) {
+      AnalysisPhase.unavailable => const SandboxUnavailableNotice(),
+      AnalysisPhase.idle => GiltButton(
+        label: 'Analyze in sandbox',
+        icon: Icons.travel_explore,
+        onPressed: () => _requestConsentAndStart(request),
+      ),
+      AnalysisPhase.submitting => Semantics(
+        liveRegion: true,
+        child: const Text('Sending the link to the sandbox…', textAlign: TextAlign.center),
+      ),
+      AnalysisPhase.waiting => _Progress(state: state),
+      AnalysisPhase.completed => _Report(state: state),
+      AnalysisPhase.failed => _Failure(
+        state: state,
+        onRetry: () => ref.read(analysisControllerProvider(request).notifier).retry(),
+      ),
+    };
   }
 }
 
@@ -102,11 +156,9 @@ class _Progress extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final status = state.snapshot?.status;
-    final message = switch ((state.phase, status)) {
-      (AnalysisPhase.submitting, _) || (_, null) => 'Sending the link to the sandbox…',
-      (_, AnalysisStatus.running) => 'Opening the link in an isolated browser…',
-      _ => 'Waiting for a free sandbox…',
-    };
+    final message = status == AnalysisStatus.running
+        ? 'Opening the link in an isolated browser…'
+        : 'Waiting for a free sandbox…';
     return Column(
       children: [
         const CartoucheHeader(title: 'Analyzing'),
@@ -332,6 +384,9 @@ class _Failure extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Column(
     children: [
+      if (state.error?.kind
+          case AnalysisErrorKind.offline || AnalysisErrorKind.timeout || AnalysisErrorKind.unavailable)
+        const CartoucheHeader(title: 'Sandbox unavailable'),
       VerdictFrame(
         level: state.snapshot?.riskLevel ?? RiskLevel.unknown,
         paragraphs: [DropCapParagraph(message(state), key: const Key('analysis-failure'))],

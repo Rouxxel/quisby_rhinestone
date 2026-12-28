@@ -10,10 +10,17 @@ import 'package:quisby_rhinestone/features/analysis/analysis_api_client.dart';
 import 'package:quisby_rhinestone/features/analysis/analysis_models.dart';
 import 'package:quisby_rhinestone/features/analysis/analysis_transport.dart';
 
+/// Build-time availability. Reachability is only checked by a requested analysis.
+final sandboxConfiguredProvider = Provider<bool>((ref) => ref.watch(appConfigProvider).apiBaseUrl != null);
+
 /// The single place that chooses how analysis status is delivered.
 /// Swap `RestPollingTransport` for a WebSocket transport here only.
 final analysisTransportProvider = Provider<AnalysisTransport>((ref) {
-  final client = AnalysisApiClient(baseUrl: ref.watch(appConfigProvider).apiBaseUrl);
+  final endpoint = ref.watch(appConfigProvider).apiBaseUrl;
+  if (endpoint == null) {
+    throw StateError('Sandbox analysis is unconfigured');
+  }
+  final client = AnalysisApiClient(baseUrl: endpoint);
   ref.onDispose(client.close);
   return RestPollingTransport(client);
 });
@@ -36,7 +43,7 @@ class AnalysisRequest {
 }
 
 /// Coarse UI phase of the analysis flow.
-enum AnalysisPhase { idle, submitting, waiting, completed, failed }
+enum AnalysisPhase { unavailable, idle, submitting, waiting, completed, failed }
 
 @immutable
 /// Everything the analysis screen renders: phase, status, report, screenshot, and error.
@@ -76,14 +83,16 @@ class AnalysisController extends Notifier<AnalysisViewState> {
   @override
   AnalysisViewState build() {
     ref.onDispose(() => _subscription?.cancel());
-    return const AnalysisViewState();
+    return ref.watch(sandboxConfiguredProvider)
+        ? const AnalysisViewState()
+        : const AnalysisViewState(phase: AnalysisPhase.unavailable);
   }
 
   AnalysisTransport get _transport => ref.read(analysisTransportProvider);
 
   /// Starts the analysis unless one is already running or finished.
   Future<void> start() async {
-    if (state.isActive || state.phase == AnalysisPhase.completed) {
+    if (state.isActive || state.phase == AnalysisPhase.completed || state.phase == AnalysisPhase.unavailable) {
       return;
     }
     state = const AnalysisViewState(phase: AnalysisPhase.submitting);
@@ -133,10 +142,9 @@ class AnalysisController extends Notifier<AnalysisViewState> {
 
   /// Manual retry after a failure: submits again.
   Future<void> retry() async {
-    if (state.isActive) {
+    if (state.phase != AnalysisPhase.failed) {
       return;
     }
-    state = const AnalysisViewState();
     await start();
   }
 

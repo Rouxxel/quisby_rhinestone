@@ -20,6 +20,12 @@ void main() {
       expect(config.apiBaseUrl.toString(), 'https://api.quisby-rhinestone.test');
     });
 
+    test('a production build can run without a sandbox', () {
+      final config = AppConfig.parse(environment: 'production', apiBaseUrl: null);
+      expect(config.isProduction, isTrue);
+      expect(config.apiBaseUrl, isNull);
+    });
+
     test('production rejects http', () {
       expect(
         () => AppConfig.parse(environment: 'production', apiBaseUrl: 'http://localhost:8000'),
@@ -37,7 +43,9 @@ void main() {
       'http://[::1]:8000',
     ]) {
       test('development allows http for local host $url', () {
-        expect(AppConfig.parse(environment: 'development', apiBaseUrl: url).environment, AppEnvironment.development);
+        final config = AppConfig.parse(environment: 'development', apiBaseUrl: url);
+        expect(config.environment, AppEnvironment.development);
+        expect(config.apiBaseUrl, Uri.parse(url));
       });
     }
 
@@ -68,10 +76,10 @@ void main() {
       });
     }
 
-    test('fromEnvironment uses development defaults', () {
+    test('fromEnvironment leaves the sandbox unconfigured by default', () {
       final config = AppConfig.fromEnvironment();
       expect(config.environment, AppEnvironment.development);
-      expect(config.apiBaseUrl.toString(), AppConfig.defaultDevelopmentApiBaseUrl);
+      expect(config.apiBaseUrl, isNull);
     });
 
     test('exception has readable text', () {

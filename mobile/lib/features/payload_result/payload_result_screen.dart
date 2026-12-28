@@ -288,11 +288,14 @@ class _PayloadResultScreenState extends ConsumerState<PayloadResultScreen> {
     return [
       if (webUri != null) ...[
         GiltButton(label: 'Quick check', icon: Icons.bolt, onPressed: () => _quickCheck(webUri, version, entryId)),
-        GiltButton(
-          label: 'Analyze in sandbox',
-          icon: Icons.travel_explore,
-          onPressed: () => _analyze(webUri, version, entryId),
-        ),
+        if (ref.watch(sandboxConfiguredProvider))
+          GiltButton(
+            label: 'Analyze in sandbox',
+            icon: Icons.travel_explore,
+            onPressed: () => _analyze(webUri, version, entryId),
+          )
+        else
+          const SandboxUnavailableNotice(),
       ],
       if (handoff != null)
         if (_payload is UrlPayload)
