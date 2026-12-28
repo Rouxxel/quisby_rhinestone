@@ -104,13 +104,26 @@ void main() {
       expect(entries, isNot(contains('user:pw')));
     });
 
-    test('complete export includes raw payloads and classification detail', () async {
-      await t.repository.saveScan(t.scan('https://example.com/?token=secret123'));
+    test('complete export includes retained payloads but cannot recover newly omitted credentials', () async {
+      const ordinary = 'https://example.com/?view=menu';
+      const legacy = 'https://example.com/?token=fixture-legacy';
+      const newCredential = 'fixture-newly-omitted';
+
+      await t.repository.saveScan(t.scan(ordinary));
+      final legacyId = await t.repository.saveScan(t.scan(legacy));
+      // Emulate an older row with a retained full payload; F-07 never rewrites it.
+      await t.db.update('scan_entries', {'payload_full': legacy}, where: 'id = ?', whereArgs: [legacyId]);
+      await t.repository.saveScan(t.scan('https://example.com/?token=$newCredential'));
+
       final archive = unzip((await service.export(const ExportOptions(profile: ExportProfile.complete))).file);
       final entries = csv(archive, 'scan_entries.csv');
       expect(entries, contains('payload_full'));
       expect(entries, contains('classification_json'));
-      expect(entries, contains('secret123'));
+      expect(entries, contains('$ordinary,$ordinary'));
+      expect(entries, contains(legacy));
+      for (final file in archive.files.where((file) => file.isFile)) {
+        expect(utf8.decode(file.content as List<int>), isNot(contains(newCredential)), reason: file.name);
+      }
     });
 
     test('Wi-Fi passwords never appear even in a complete export', () async {
