@@ -10,6 +10,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:quisby_rhinestone/core/providers.dart';
 import 'package:quisby_rhinestone/data/export/export_service.dart';
 import 'package:quisby_rhinestone/data/providers.dart';
+import 'package:quisby_rhinestone/design/ornaments/ornaments.dart';
 import 'package:quisby_rhinestone/design/theme.dart';
 import 'package:quisby_rhinestone/features/export/export_screen.dart';
 import 'package:quisby_rhinestone/features/export/share_adapter.dart';
@@ -115,8 +116,9 @@ void main() {
 
     await tester.tap(find.text('Complete'));
     await tester.pump();
-    await tester.tap(find.text('Export and share'));
-    await tester.tap(find.text('Export and share'));
+    final startExport = tester.widget<GiltButton>(find.widgetWithText(GiltButton, 'Export and share')).onPressed!;
+    startExport();
+    startExport();
     await tester.pumpAndSettle();
     expect(find.text('Continue to share'), findsOneWidget);
     expect(find.textContaining('retained raw scan text', findRichText: true), findsOneWidget);
