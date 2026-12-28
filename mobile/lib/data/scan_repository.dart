@@ -5,6 +5,8 @@ import 'package:quisby_rhinestone/core/risk_level.dart';
 import 'package:quisby_rhinestone/data/artifact_store.dart';
 import 'package:quisby_rhinestone/data/payload_codec.dart';
 import 'package:quisby_rhinestone/features/payload_result/payload.dart';
+import 'package:quisby_rhinestone/features/payload_result/redaction.dart';
+import 'package:quisby_rhinestone/features/payload_result/url_heuristics.dart';
 import 'package:quisby_rhinestone/features/scanner/scan_result.dart';
 import 'package:sqflite/sqflite.dart';
 import 'package:uuid/uuid.dart';
@@ -130,7 +132,11 @@ class ScanRepository {
     final payload = result.payload;
     final id = const Uuid().v4();
     final scannedAt = result.scannedAt.toUtc().millisecondsSinceEpoch;
-    final snapshot = result.snapshot == null ? null : await artifacts.write(result.snapshot!, mimeType: 'image/png');
+    final storedPayload = PayloadCodec.encode(payload);
+    final snapshot = storedPayload.full == null || result.snapshot == null
+        ? null
+        : await artifacts.write(result.snapshot!, mimeType: 'image/png');
+    final heuristics = PayloadCodec.heuristics(payload);
     try {
       await db.transaction((txn) async {
         await txn.insert('scan_entries', {
@@ -138,13 +144,13 @@ class ScanRepository {
           'scanned_at': scannedAt,
           'source': result.source.name,
           'payload_type': payload.type.name,
-          'payload_preview': PayloadCodec.preview(payload),
-          'payload_full': PayloadCodec.full(payload),
-          'payload_sensitive': payload.isSensitive ? 1 : 0,
+          'payload_preview': storedPayload.preview,
+          'payload_full': storedPayload.full,
+          'payload_sensitive': storedPayload.sensitive ? 1 : 0,
           'payload_size': payload.raw.length,
-          'payload_hash': PayloadCodec.hash(payload),
-          'classification_json': jsonEncode(PayloadCodec.classification(payload)),
-          'local_heuristics_json': jsonEncode(PayloadCodec.heuristics(payload)),
+          'payload_hash': storedPayload.hash,
+          'classification_json': jsonEncode(storedPayload.classification),
+          'local_heuristics_json': jsonEncode(heuristics),
           'local_severity': PayloadCodec.highestSeverity(payload),
           'created_at': _now,
           'updated_at': _now,
@@ -158,13 +164,7 @@ class ScanRepository {
             detail: stage == ProcessStage.classified ? {'type': payload.type.name} : null,
           );
         }
-        await _event(
-          txn,
-          id,
-          ProcessStage.heuristics,
-          at: scannedAt,
-          detail: {'warnings': PayloadCodec.heuristics(payload).length},
-        );
+        await _event(txn, id, ProcessStage.heuristics, at: scannedAt, detail: {'warnings': heuristics.length});
         if (snapshot != null) {
           await _insertArtifact(
             txn,
@@ -196,8 +196,18 @@ class ScanRepository {
     'scan_entry_id': id,
     'stage': stage.name,
     'occurred_at': at,
-    'detail_json': detail == null ? null : jsonEncode(detail),
+    'detail_json': detail == null
+        ? null
+        : jsonEncode(
+            PayloadCodec.redactMetadata({
+              for (final entry in detail.entries)
+                if (_eventMetadata.contains(entry.key)) entry.key: entry.value,
+            }).data,
+          ),
   });
+
+  // Keep timeline metadata and omit free-form diagnostics, which can echo QR content.
+  static const _eventMetadata = {'type', 'warnings', 'analysisId', 'status', 'outcome', 'riskLevel'};
 
   Future<void> _insertArtifact(
     DatabaseExecutor executor,
@@ -229,29 +239,45 @@ class ScanRepository {
     String screenshotMimeType = 'image/jpeg',
   }) async {
     final id = const Uuid().v4();
-    final stored = screenshot == null
+    final sanitized = PayloadCodec.redactMetadata(report);
+    final owners = await db.query(
+      'scan_entries',
+      columns: ['payload_sensitive', 'payload_full', 'payload_preview'],
+      where: 'id = ?',
+      whereArgs: [scanEntryId],
+    );
+    final owner = owners.firstOrNull;
+    final sensitive =
+        sanitized.redacted ||
+        (owner != null &&
+            (owner['payload_sensitive'] == 1 ||
+                [owner['payload_full'], owner['payload_preview']].whereType<String>().any(
+                  (text) => text.contains(Redaction.mask) || Redaction.payloadText(text) != text,
+                )));
+    final safeReport = sensitive ? _sensitiveReportMetadata(sanitized.data) : sanitized.data;
+    final indicators = (safeReport['indicators'] as List<Object?>? ?? const []).cast<Map<String, Object?>>();
+    final redirects = (safeReport['redirects'] as List<Object?>? ?? const []).cast<Map<String, Object?>>();
+    final expiresAt = DateTime.tryParse(safeReport['expiresAt'] as String? ?? '');
+    final stored = screenshot == null || sensitive
         ? null
         : await artifacts.write(
             screenshot,
             mimeType: screenshotMimeType,
             extension: screenshotMimeType.split('/').last,
           );
-    final indicators = (report['indicators'] as List<Object?>? ?? const []).cast<Map<String, Object?>>();
-    final redirects = (report['redirects'] as List<Object?>? ?? const []).cast<Map<String, Object?>>();
-    final expiresAt = DateTime.tryParse(report['expiresAt'] as String? ?? '');
     try {
       await db.transaction((txn) async {
         await txn.insert('analysis_report_copies', {
           'id': id,
           'scan_entry_id': scanEntryId,
-          'remote_analysis_id': report['analysisId'],
-          'input_url': report['inputUrl'] ?? '',
-          'final_url': report['finalUrl'],
-          'risk_score': report['riskScore'],
-          'risk_level': report['riskLevel'],
-          'confidence': report['confidence'],
-          'summary': report['summary'],
-          'report_json': jsonEncode(report),
+          'remote_analysis_id': safeReport['analysisId'],
+          'input_url': safeReport['inputUrl'] ?? '',
+          'final_url': safeReport['finalUrl'],
+          'risk_score': safeReport['riskScore'],
+          'risk_level': safeReport['riskLevel'],
+          'confidence': safeReport['confidence'],
+          'summary': safeReport['summary'],
+          'report_json': jsonEncode(safeReport),
           'report_version': 1,
           'captured_at': _now,
           'backend_expires_at': expiresAt?.millisecondsSinceEpoch,
@@ -289,15 +315,21 @@ class ScanRepository {
         await txn.update(
           'scan_entries',
           {
-            'verdict': report['riskLevel'],
-            'remote_analysis_id': report['analysisId'],
-            'analysis_status': report['status'],
+            'verdict': safeReport['riskLevel'],
+            'remote_analysis_id': safeReport['analysisId'],
+            'analysis_status': safeReport['status'],
             'updated_at': _now,
           },
           where: 'id = ?',
           whereArgs: [scanEntryId],
         );
-        await _event(txn, scanEntryId, ProcessStage.reportSaved, at: _now, detail: {'riskLevel': report['riskLevel']});
+        await _event(
+          txn,
+          scanEntryId,
+          ProcessStage.reportSaved,
+          at: _now,
+          detail: {'riskLevel': safeReport['riskLevel']},
+        );
       });
     } on Object {
       if (stored != null) {
@@ -307,6 +339,37 @@ class ScanRepository {
     }
     return id;
   }
+
+  // Free-form evidence and images can echo a recognized credential without its
+  // URL. For these reports retain only status, verdict and origin-level evidence.
+  static Map<String, Object?> _sensitiveReportMetadata(Map<String, Object?> report) => {
+    for (final key in [
+      'analysisId',
+      'status',
+      'tier',
+      'staticInspection',
+      'riskScore',
+      'riskLevel',
+      'confidence',
+      'expiresAt',
+    ])
+      if (report.containsKey(key)) key: report[key],
+    'inputUrl': _reportOrigin(report['inputUrl']),
+    'finalUrl': _reportOrigin(report['finalUrl']),
+    'indicators': [
+      for (final indicator in (report['indicators'] as List<Object?>? ?? const []).whereType<Map<String, Object?>>())
+        {
+          for (final key in ['code', 'category', 'severity', 'confidence'])
+            if (indicator.containsKey(key)) key: indicator[key],
+        },
+    ],
+    'redirects': [
+      for (final hop in (report['redirects'] as List<Object?>? ?? const []).whereType<Map<String, Object?>>())
+        {'sequence': hop['sequence'], 'url': _reportOrigin(hop['url']), 'statusCode': hop['statusCode']},
+    ],
+  };
+
+  static String? _reportOrigin(Object? value) => value is String ? UrlHeuristics.parseWebUrl(value)?.uri.origin : null;
 
   static const _listColumns = '''
     e.id, e.scanned_at, e.payload_type, e.payload_preview, e.payload_sensitive, e.verdict, e.local_severity,

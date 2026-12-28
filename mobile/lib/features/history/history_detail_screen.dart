@@ -155,6 +155,8 @@ class HistoryDetailScreen extends ConsumerWidget {
                 safeFull != storedFull ||
                 storedPreview != entry.preview ||
                 storedPreview.contains(Redaction.mask);
+            final sensitiveReport =
+                report != null && (sensitive || PayloadCodec.redactMetadata(report.report).redacted);
             final hasSnapshot =
                 !sensitive && entry.snapshotPath != null && artifacts.fileFor(entry.snapshotPath!).existsSync();
             final safePreview = redactedUrl ?? storedPreview;
@@ -163,18 +165,25 @@ class HistoryDetailScreen extends ConsumerWidget {
                 : safePreview;
             final copyText = switch (redactedUrl) {
               final String text when maskedUrl => text,
-              final String _ => rawUrl,
-              null when safeFull == storedFull => rawUrl,
+              final String _ when !sensitive => rawUrl,
+              _
+                  when entry.payloadType == PayloadType.url &&
+                      sensitive &&
+                      (rawUrl == null || storedPreview != entry.preview || storedPreview.contains(Redaction.mask)) &&
+                      !storedPreview.endsWith('…') &&
+                      UrlHeuristics.parseWebUrl(storedPreview) != null =>
+                storedPreview,
               _ => null,
             };
-            final actionUri = UrlHeuristics.webActionUri(uri);
+            // A redacted preview is useful for inspection, but never a network destination.
+            final actionUri = sensitive ? null : UrlHeuristics.webActionUri(uri);
             final actions = copyText == null
                 ? null
                 : _UrlActions(
                     key: ValueKey((entry.id, actionUri)),
                     destination: actionUri,
                     copyText: copyText,
-                    copyIsRedacted: maskedUrl,
+                    copyIsRedacted: sensitive,
                     entryId: entry.id,
                     report: report,
                   );
@@ -250,11 +259,11 @@ class HistoryDetailScreen extends ConsumerWidget {
                           'Static inspection — no JavaScript was run. Weaker evidence than a sandbox analysis.',
                           key: Key('static-inspection-label'),
                         ),
-                      if (report.report['summary'] case final String summary)
-                        DropCapParagraph(Redaction.payloadText(summary)),
+                      if (!sensitiveReport)
+                        if (report.report['summary'] case final String summary) DropCapParagraph(summary),
                     ],
                     footer: [
-                      if (!sensitive &&
+                      if (!sensitiveReport &&
                           report.screenshotPath != null &&
                           artifacts.fileFor(report.screenshotPath!).existsSync())
                         Image.file(artifacts.fileFor(report.screenshotPath!), semanticLabel: 'Page screenshot'),
