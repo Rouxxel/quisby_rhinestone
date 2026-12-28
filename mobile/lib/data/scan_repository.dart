@@ -34,6 +34,7 @@ class HistoryEntry {
     required this.preview,
     required this.sensitive,
     this.verdict,
+    this.quickCheckFailed = false,
     this.localSeverity,
     this.snapshotPath,
   });
@@ -45,6 +46,7 @@ class HistoryEntry {
     preview: row['payload_preview']! as String,
     sensitive: row['payload_sensitive'] == 1,
     verdict: row['verdict'] == null ? null : RiskLevel.fromApi(row['verdict']! as String),
+    quickCheckFailed: _isFailedQuickCheck(row['quick_check_detail'] as String?),
     localSeverity: row['local_severity'] as String?,
     snapshotPath: row['snapshot_path'] as String?,
   );
@@ -55,8 +57,22 @@ class HistoryEntry {
   final String preview;
   final bool sensitive;
   final RiskLevel? verdict;
+  final bool quickCheckFailed;
   final String? localSeverity;
   final String? snapshotPath;
+
+  static bool _isFailedQuickCheck(String? detail) {
+    if (detail == null) {
+      return false;
+    }
+    try {
+      final decoded = jsonDecode(detail);
+      return decoded is Map &&
+          const {'rejected', 'offline', 'timeout', 'inconclusive', 'failed'}.contains(decoded['outcome']);
+    } on FormatException {
+      return false;
+    }
+  }
 }
 
 /// One pipeline event of a scan, with its stage, timestamp, and optional detail.
@@ -110,8 +126,8 @@ class HistoryFilter {
   final Set<PayloadType> types;
   final Set<RiskLevel> verdicts;
 
-  /// Include entries that have no verdict yet (never analyzed). SQL NULL never
-  /// matches an IN clause, so without this those rows are invisible to verdict filters.
+  /// Include entries that have no stored verdict, including failed checks.
+  /// SQL NULL does not match an IN clause.
   final bool includeNullVerdict;
   final DateTime? since;
   final String? search;
@@ -371,10 +387,14 @@ class ScanRepository {
 
   static String? _reportOrigin(Object? value) => value is String ? UrlHeuristics.parseWebUrl(value)?.uri.origin : null;
 
-  static const _listColumns = '''
+  static final _listColumns =
+      '''
     e.id, e.scanned_at, e.payload_type, e.payload_preview, e.payload_sensitive, e.verdict, e.local_severity,
     (SELECT a.relative_path FROM local_artifacts a WHERE a.scan_entry_id = e.id
-       AND a.artifact_type IN ('qrSnapshot', 'fullFrame') ORDER BY a.created_at LIMIT 1) AS snapshot_path''';
+       AND a.artifact_type IN ('qrSnapshot', 'fullFrame') ORDER BY a.created_at LIMIT 1) AS snapshot_path,
+    (SELECT p.detail_json FROM scan_process_events p WHERE p.scan_entry_id = e.id
+       AND p.stage = '${ProcessStage.quickCheckCompleted.name}'
+       ORDER BY p.occurred_at DESC, p.id DESC LIMIT 1) AS quick_check_detail''';
 
   /// Newest-first history with optional filters and pagination.
   Future<List<HistoryEntry>> list({
