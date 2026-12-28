@@ -143,7 +143,7 @@ void main() {
       expect(find.textContaining('fixture-'), findsNothing);
     });
 
-    testWidgets('historical credential links only copy a redacted destination', (tester) async {
+    testWidgets('legacy credential links remain readable and can only copy a redacted destination', (tester) async {
       const raw = 'https://safe.example/?token=fixture-history&view=ok';
       const safe = 'https://safe.example/?token=${Redaction.mask}&view=ok';
       final launcher = _ClipboardRecorder();
@@ -151,7 +151,7 @@ void main() {
         final scan = await t.repository.saveScan(t.scan(raw, snapshot: await pngBytes()));
         await t.db.update(
           'scan_entries',
-          {'payload_preview': raw, 'payload_sensitive': 0},
+          {'payload_preview': raw, 'payload_full': raw, 'payload_sensitive': 0},
           where: 'id = ?',
           whereArgs: [scan],
         );
@@ -166,6 +166,30 @@ void main() {
         findsNothing,
       );
       expect(find.text('Copy full link'), findsNothing);
+      expect(find.text('Open in browser'), findsNothing);
+      expect(find.text('Quick check'), findsNothing);
+      expect(find.text('Analyze in sandbox'), findsNothing);
+      await tester.tap(find.text('Copy redacted link'));
+      await tester.pumpAndSettle();
+      expect(launcher.copied, [safe]);
+    });
+
+    testWidgets('new redacted saved links cannot launch the preview or request analysis', (tester) async {
+      const raw = 'https://safe.example/reset/fixture-history';
+      const safe = 'https://safe.example/reset/${Redaction.mask}';
+      final launcher = _ClipboardRecorder();
+      final id = (await tester.runAsync(() async {
+        final scan = await t.repository.saveScan(t.scan(raw));
+        expect((await t.repository.detail(scan))!.payloadFull, isNull);
+        return scan;
+      }))!;
+      await open(tester, '/history/$id', launcher: launcher);
+      await settle(tester);
+      expect(find.text(safe), findsOneWidget);
+      expect(find.textContaining('fixture-history'), findsNothing);
+      expect(find.text('Open in browser'), findsNothing);
+      expect(find.text('Quick check'), findsNothing);
+      expect(find.text('Analyze in sandbox'), findsNothing);
       await tester.tap(find.text('Copy redacted link'));
       await tester.pumpAndSettle();
       expect(launcher.copied, [safe]);
