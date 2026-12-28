@@ -137,7 +137,7 @@ class QuickCheckService {
     final assessment = assessStaticRisk(
       indicators: indicators,
       threatIntelChecked: outcome.sourcesChecked.isNotEmpty,
-      pageLoaded: withTls.pageLoaded,
+      inspectionGap: _inspectionGap(withTls),
       catalog: effectiveCatalog,
     );
 
@@ -251,11 +251,35 @@ class StaticRiskAssessment {
   final String summary;
 }
 
-const _confidenceOrder = ['low', 'medium', 'high'];
+/// Why the fetch did not provide enough page content for a clean verdict.
+String? _inspectionGap(FetchEvidence evidence) {
+  if (evidence.redirectBlocked) {
+    return 'The network policy blocked a redirect, so the final page could not be inspected.';
+  }
+  if (evidence.redirectLimitReached) {
+    return 'The check reached its redirect limit before reaching the final page.';
+  }
 
-String _lowerConfidence(String confidence) {
-  final index = _confidenceOrder.indexOf(confidence);
-  return _confidenceOrder[index > 0 ? index - 1 : 0];
+  final status = evidence.finalStatus;
+  if (evidence.error != null || status == null || evidence.finalUrl == null) {
+    return 'The destination did not return a usable response.';
+  }
+  if (status < 200 || status >= 300) {
+    return 'The destination returned HTTP $status, so the requested page could not be inspected.';
+  }
+  if (status == 204 || status == 205) {
+    return 'The destination returned no page content.';
+  }
+  if (status == 206 || status == 226 || evidence.headers.containsKey('content-range')) {
+    return 'The destination returned a partial response.';
+  }
+  if (evidence.byteLimitReached) {
+    return 'The response exceeded the size limit for static inspection.';
+  }
+  if (evidence.html?.trim().isNotEmpty != true) {
+    return 'The destination did not return a usable HTML page.';
+  }
+  return null;
 }
 
 /// Deterministic scoring based on the backend's `assess_risk`, with a separate
@@ -268,7 +292,7 @@ String _lowerConfidence(String confidence) {
 StaticRiskAssessment assessStaticRisk({
   required List<StaticIndicator> indicators,
   required bool threatIntelChecked,
-  required bool pageLoaded,
+  required String? inspectionGap,
   IndicatorCatalog? catalog,
 }) {
   int weightOf(String code) => switch (code) {
@@ -295,29 +319,21 @@ StaticRiskAssessment assessStaticRisk({
     level = 'no_major_indicators';
   }
 
-  // Confidence: the static tier never has a screenshot (-1) and never observes
-  // behavior; missing threat intel and missing pages lower it further.
-  var confidence = 'high';
-  confidence = _lowerConfidence(confidence); // no screenshot, ever
-  if (!threatIntelChecked) {
-    confidence = _lowerConfidence(confidence);
-  }
-  if (!pageLoaded) {
-    confidence = 'low';
-  }
+  // Static checks never observe behavior. Missing reputation lowers confidence,
+  // while missing page evidence makes a clean verdict inconclusive.
+  final confidence = threatIntelChecked && inspectionGap == null ? 'medium' : 'low';
 
-  if (level == 'no_major_indicators' && confidence == 'low') {
-    return const StaticRiskAssessment(
+  if (level == 'no_major_indicators' && inspectionGap != null) {
+    return StaticRiskAssessment(
       score: null,
       level: 'unknown',
-      confidence: 'low',
-      summary:
-          'The static inspection could not collect enough evidence to assess this link. '
-          'Treat it with caution: no JavaScript was run, so nothing behavioral was observed.',
+      confidence: confidence,
+      summary: '$inspectionGap The static inspection could not collect enough evidence to assess this link.',
     );
   }
 
   final reasons = _reasonTexts(indicators, catalog, weightOf);
+  final reputationNote = threatIntelChecked ? '' : ' The link’s reputation could not be checked.';
   final summary = switch (level) {
     'high' => 'This link shows strong warning signs: $reasons. Avoid opening it or entering any information.',
     'suspicious' =>
@@ -326,7 +342,7 @@ StaticRiskAssessment assessStaticRisk({
     _ =>
       'No major warning signs were found by static inspection. This is weaker evidence than a full '
           'sandbox analysis: attackers can hide their behavior from non-browser clients, and no JavaScript '
-          'was run. Stay careful with personal information.',
+          'was run.$reputationNote Stay careful with personal information.',
   };
   return StaticRiskAssessment(score: score, level: level, confidence: confidence, summary: summary);
 }

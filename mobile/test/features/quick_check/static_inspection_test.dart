@@ -334,7 +334,7 @@ void main() {
       final assessment = assessStaticRisk(
         indicators: [indicator('known_malicious_url', 'high')],
         threatIntelChecked: true,
-        pageLoaded: true,
+        inspectionGap: null,
       );
       expect(assessment.level, 'high');
       expect(assessment.score, 90);
@@ -344,7 +344,7 @@ void main() {
       final assessment = assessStaticRisk(
         indicators: [indicator('credential_form', 'high'), indicator('insecure_transport')],
         threatIntelChecked: true,
-        pageLoaded: true,
+        inspectionGap: null,
       );
       // 25 + 10 + 15 bonus
       expect(assessment.score, 50);
@@ -355,25 +355,25 @@ void main() {
       final assessment = assessStaticRisk(
         indicators: [indicator('credential_form'), indicator('credential_form')],
         threatIntelChecked: true,
-        pageLoaded: true,
+        inspectionGap: null,
       );
       expect(assessment.score, 25);
     });
 
     test('clean quick-check is capped at medium confidence', () {
-      final assessment = assessStaticRisk(indicators: [], threatIntelChecked: true, pageLoaded: true);
+      final assessment = assessStaticRisk(indicators: [], threatIntelChecked: true, inspectionGap: null);
       expect(assessment.confidence, 'medium');
       expect(assessment.level, 'no_major_indicators');
     });
 
     test('no evidence and low confidence is unknown, never no-major-indicators', () {
-      final assessment = assessStaticRisk(indicators: [], threatIntelChecked: false, pageLoaded: false);
+      final assessment = assessStaticRisk(indicators: [], threatIntelChecked: false, inspectionGap: 'No response.');
       expect(assessment.level, 'unknown');
       expect(assessment.score, isNull);
     });
 
     test('static no-indicators summary discloses the tier weakness', () {
-      final assessment = assessStaticRisk(indicators: [], threatIntelChecked: true, pageLoaded: true);
+      final assessment = assessStaticRisk(indicators: [], threatIntelChecked: true, inspectionGap: null);
       expect(assessment.summary, contains('non-browser'));
     });
   });
@@ -510,6 +510,87 @@ void main() {
       expect(failure.hostnameFindings.single.assessment.unicodeDisplay, mixedHost);
       expect(failure.hostnameFindings.single.redirectSequence, isNull);
     });
+  });
+
+  group('Quick Check inspection coverage', () {
+    const inputUrl = 'https://reference.example/';
+    const hops = [RedirectHop(sequence: 0, url: inputUrl)];
+    const benignHtml = '<html><title>Reference article</title><p>Example text.</p></html>';
+    const clean = FetchEvidence(hops: hops, finalUrl: inputUrl, finalStatus: 200, html: benignHtml);
+
+    test('clean HTML without optional reputation reports no major warning signs at low confidence', () async {
+      final service = QuickCheckService(fetcher: ScriptedStaticFetcher(clean), catalog: catalog);
+
+      final result = await service.inspect(inputUrl);
+      final report = (result as QuickCheckReport).report;
+      expect(report['riskLevel'], 'no_major_indicators');
+      expect(report['riskScore'], 0);
+      expect(report['confidence'], 'low');
+      expect(report['summary'], contains('reputation could not be checked'));
+    });
+
+    test('clean HTML with a failed reputation lookup still reports no major warning signs', () async {
+      final transport = MockIntelTransport();
+      when(() => transport.postUrl(Uri.parse('https://urlhaus-api.abuse.ch/v1/host/')))
+          .thenThrow(const SocketException('fixture connection failed'));
+      final service = QuickCheckService(
+        fetcher: ScriptedStaticFetcher(clean),
+        catalog: catalog,
+        urlhausAuthKey: 'fixture-only',
+        urlhausClientFactory: () => transport,
+      );
+
+      final result = await service.inspect(inputUrl);
+      final report = (result as QuickCheckReport).report;
+      expect(report['riskLevel'], 'no_major_indicators');
+      expect(report['confidence'], 'low');
+      expect(report['threatIntel'], {
+        'sourcesChecked': <String>[],
+        'sourcesFailed': ['urlhaus'],
+      });
+    });
+
+    final cases = <(FetchEvidence, String)>[
+      (const FetchEvidence(hops: hops, redirectBlocked: true), 'network policy'),
+      (const FetchEvidence(hops: hops, redirectLimitReached: true), 'redirect limit'),
+      (const FetchEvidence(hops: hops, finalUrl: inputUrl, finalStatus: 302, html: benignHtml), 'HTTP 302'),
+      (const FetchEvidence(hops: hops, finalUrl: inputUrl, finalStatus: 404, html: benignHtml), 'HTTP 404'),
+      (const FetchEvidence(hops: hops, finalUrl: inputUrl, finalStatus: 204), 'no page content'),
+      (const FetchEvidence(hops: hops, finalUrl: inputUrl, finalStatus: 206, html: benignHtml), 'partial response'),
+      (const FetchEvidence(hops: hops, finalUrl: inputUrl, finalStatus: 200, contentType: 'application/pdf'), 'HTML'),
+      (const FetchEvidence(hops: hops, finalUrl: inputUrl, finalStatus: 200, html: ' '), 'HTML'),
+      (
+        const FetchEvidence(hops: hops, finalUrl: inputUrl, finalStatus: 200, html: benignHtml, byteLimitReached: true),
+        'size limit',
+      ),
+    ];
+    for (final (index, (evidence, reason)) in cases.indexed) {
+      test('incomplete inspection ${index + 1} explains the missing evidence ($reason)', () async {
+        final transport = MockIntelTransport();
+        final http = HttpClient();
+        addTearDown(() => http.close(force: true));
+        testServer.routes['/reputation-clean'] = (request) => htmlResponse(request, '{"query_status":"no_results"}');
+        when(() => transport.postUrl(Uri.parse('https://urlhaus-api.abuse.ch/v1/host/')))
+            .thenAnswer((_) => http.postUrl(Uri.parse(url('/reputation-clean'))));
+        final service = QuickCheckService(
+          fetcher: ScriptedStaticFetcher(evidence),
+          catalog: catalog,
+          urlhausAuthKey: 'fixture-only',
+          urlhausClientFactory: () => transport,
+        );
+
+        final result = await service.inspect(inputUrl);
+        final report = (result as QuickCheckReport).report;
+        expect(report['threatIntel'], {
+          'sourcesChecked': ['urlhaus'],
+          'sourcesFailed': <String>[],
+        });
+        expect(report['riskLevel'], 'unknown');
+        expect(report['riskScore'], isNull);
+        expect(report['confidence'], 'low');
+        expect(report['summary'], contains(reason));
+      });
+    }
   });
 
   test('optional threat intelligence times out, cancels its transport and cannot start another host', () async {
