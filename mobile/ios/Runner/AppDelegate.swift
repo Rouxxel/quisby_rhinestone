@@ -18,8 +18,8 @@ import UIKit
   }
 }
 
-/// Marks local scan data (database, screenshots, exports) as excluded from iCloud and
-/// device backups, so it never leaves the device through operating-system backups.
+/// Marks local scan directories so the system can exclude them from backups.
+/// Foundation treats this flag as guidance for the backup system.
 enum BackupExclusionChannel {
   static let name = "io.github.rouxxel.quisbyrhinestone/backup"
 
