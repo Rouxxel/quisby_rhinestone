@@ -239,6 +239,31 @@ Requirements:
 - do not use screenshots to train models or improve services without explicit policy and consent.
 - allow the mobile interface to warn users before displaying potentially untrusted visual content if necessary.
 
+### 8.1 Mobile screenshots and app-switcher previews
+
+A scan snapshot is the QR image inside a scan result or history entry. A device screenshot, screen recording, or app-switcher preview can also include the text and any image currently drawn by the app. A visible QR image can disclose the encoded payload even when nearby text is masked.
+
+#### Findings at revision `39e2bd9`
+
+- **Android 14 (API 34) emulator.** Foreground captures of a synthetic Wi-Fi result showed a masked password before reveal and the full fixture password after confirmation. The Android Overview card also showed the revealed password, and it was still visible on return. The Wi-Fi QR image was absent in both foreground states and the revealed card. The masked Overview card could not be independently verified in this run.
+- **iOS source and platform review.** The shared result screen starts masked and renders the credential after deliberate reveal. Its reveal state has no lifecycle reset. Runner uses a Flutter scene delegate without a privacy cover. UIKit takes an app-switcher snapshot after the scene enters the background and can briefly show it upon return. A masked screen is expected to retain its redaction in captured pixels, while a revealed credential can remain visible in foreground screenshots and the switcher. Both outcomes, resume behavior, and VoiceOver behavior need iOS runtime verification. [Apple's guidance on preparing UI for the app snapshot](https://developer.apple.com/documentation/uikit/preparing-your-ui-to-run-in-the-background)
+- **Scan images and accessibility.** The shared result view omits the QR image for payloads classified as sensitive, including Wi-Fi with a password, OTP links, and redacted URLs. History detail also hides the QR image for sensitive entries. An ordinary result or history entry can display an available QR image in OS captures. From source, the displayed credential is ordinary text after reveal and may be announced by assistive technology. The current reveal/hide actions have visible text labels. Actual reader focus and speech require TalkBack and VoiceOver testing. See the [capture test procedure and evidence limits](../quality/TEST_STRATEGY.md#74-device-capture-and-app-switcher-privacy).
+
+#### Recommended default
+
+Keep credentials and their QR images hidden on entry. Scope a follow-up to revoke a confirmed reveal when a sensitive result loses active foreground status and require a new confirmation on return. Invalidate any pending reveal confirmation so a dialog opened before the transition cannot disclose the secret after resume. Remove secret text from visuals and accessibility semantics together, and return focus to a clearly labeled reveal action. Preserve foreground use of ordinary results, deliberate reveal, and separately confirmed copy.
+
+Use the earliest relevant lifecycle transition (such as Flutter's `inactive` on mobile), because the operating system can capture during the transition. Flutter can skip lifecycle events and a rebuild can miss the frame the system captures. Verify both the first transitional frame and the settled card on devices. If sensitive pixels persist on iOS, evaluate an opaque, scene-scoped cover installed before UIKit snapshots the scene, then show only remasked content when the scene is active again. The cover should also hide the underlying accessibility tree while present. [Flutter lifecycle state reference](https://api.flutter.dev/flutter/dart-ui/AppLifecycleState.html), [UIKit scene background callback](https://developer.apple.com/documentation/uikit/uiscenedelegate/scenedidenterbackground(_:))
+
+| Option | Coverage and trade-offs |
+| --- | --- |
+| Remask on lifecycle transition | Works in the shared app layer and preserves foreground screenshots, recording, and live assistance. A revealed value can still be captured while foregrounded. Test interruption and app-switcher timing before promising snapshot protection. |
+| Android `setRecentsScreenshotEnabled(false)` | API 33+ can omit the activity screenshot from Overview. It applies to the activity and still permits captures such as a user screenshot or an assistant request. Consider it for remaining Overview exposure after device testing. [Android Activity reference](https://developer.android.com/reference/android/app/Activity#setRecentsScreenshotEnabled(boolean)) |
+| Android `FLAG_SECURE` | Suppresses window screenshots and display on non-secure outputs, which can remove the app from screen sharing used for support or accessibility. Android documents inconsistent coverage on older devices. The flag does not implement reveal-state reset or remove semantics. Consider a window restriction only for a verified requirement, with device and assistive testing. [Android secure activity guidance](https://developer.android.com/security/fraud-prevention/activities) |
+| iOS scene cover and capture state | The scene cover protects the app-switcher snapshot when installed in time. Capture state can drive hiding during supported recording or mirroring sessions. The user screenshot notification arrives after capture. Treat active-sharing responses as separate product behavior and validate them on supported iOS versions. [Apple screen-sharing guidance](https://developer.apple.com/documentation/swiftui/protecting-sensitive-content-when-screen-sharing), [Apple screenshot notification](https://developer.apple.com/documentation/uikit/uiapplication/userdidtakescreenshotnotification) |
+
+The proposed default leaves foreground screenshots and sharing available. Product decisions for follow-up are whether to add a stricter mode that can interrupt supported screen sharing, and whether to hide ordinary scan snapshots from task previews too. Even a code classified as ordinary can carry private text, and capture controls cannot retract a saved image or prevent photography of the display.
+
 ---
 
 ## 9. Analytics and crash reporting
