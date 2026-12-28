@@ -1,11 +1,14 @@
 /// Orchestrates the on-device static quick-check (tier 1): fetch, static
-/// indicators, threat intelligence, and the same deterministic risk scoring
-/// as the backend — ported so both tiers assess identical evidence identically.
+/// indicators, threat intelligence, and explainable risk scoring.
+/// Hostname lookalikes contribute only to the on-device tier.
 ///
 /// The output report deliberately uses the backend's JSON shape (plus a
 /// `tier` marker) so verdict caching, history, timelines, and export treat
 /// both tiers uniformly.
 library;
+
+import 'dart:async';
+import 'dart:io';
 
 import 'package:quisby_rhinestone/features/analysis/indicator_catalog.dart';
 import 'package:quisby_rhinestone/features/quick_check/static_fetcher.dart';
@@ -33,10 +36,11 @@ class QuickCheckReport extends QuickCheckOutcome {
 
 /// The inspection could not run or could not reach the destination.
 class QuickCheckFailure extends QuickCheckOutcome {
-  new(this.kind, {this.detail});
+  new(this.kind, {this.detail, this.hostnameFindings = const []});
 
   final QuickCheckFailureKind kind;
   final String? detail;
+  final List<QuickCheckHostnameFinding> hostnameFindings;
 }
 
 enum QuickCheckFailureKind {
@@ -55,10 +59,19 @@ enum QuickCheckFailureKind {
 
 /// Runs one static quick-check.
 class QuickCheckService {
-  new({StaticFetcher? fetcher, this._urlhaus, this._catalog}) : _fetcher = fetcher ?? StaticFetcher();
+  new({
+    StaticFetcher? fetcher,
+    this._urlhausAuthKey = '',
+    HttpClient Function()? urlhausClientFactory,
+    this._urlhausTimeout = const Duration(seconds: 8),
+    this._catalog,
+  }) : _fetcher = fetcher ?? StaticFetcher(),
+       _urlhausClientFactory = urlhausClientFactory ?? HttpClient.new;
 
   final StaticFetcher _fetcher;
-  final UrlhausClient? _urlhaus;
+  final String _urlhausAuthKey;
+  final HttpClient Function() _urlhausClientFactory;
+  final Duration _urlhausTimeout;
   final IndicatorCatalog? _catalog;
 
   /// Inspects [url] statically. The initial URL policy decision is part of the
@@ -72,22 +85,43 @@ class QuickCheckService {
       return QuickCheckFailure(QuickCheckFailureKind.rejected, detail: error.code.name);
     }
 
-    final evidence = await _fetcher.fetch(input.url);
+    final inputFinding = inspectQuickCheckHostname(input.host);
+    final FetchEvidence evidence;
+    try {
+      evidence = await _fetcher.fetch(input.url);
+    } on UrlPolicyException catch (error) {
+      final kind = error.code == UrlRejectionCode.destinationUnresolvable
+          ? QuickCheckFailureKind.offline
+          : QuickCheckFailureKind.rejected;
+      return QuickCheckFailure(kind, detail: error.code.name, hostnameFindings: [?inputFinding]);
+    }
+
+    final hostnameFindings = [
+      ?inputFinding,
+      for (final hop in evidence.hops)
+        if (hop.sequence > 0)
+          ?inspectQuickCheckHostname(Uri.tryParse(hop.url)?.host ?? '', redirectSequence: hop.sequence),
+    ];
     final withTls = await _fetcher.withTls(evidence);
 
     if (withTls.error != null && withTls.finalUrl == null) {
       final kind = switch (withTls.error) {
         'SocketException' => QuickCheckFailureKind.offline,
-        'TimeoutException' => QuickCheckFailureKind.timeout,
+        'TimeoutException' || 'timeout' => QuickCheckFailureKind.timeout,
         _ => QuickCheckFailureKind.inconclusive,
       };
-      return QuickCheckFailure(kind, detail: withTls.error);
+      return QuickCheckFailure(kind, detail: withTls.error, hostnameFindings: hostnameFindings);
     }
 
     if (effectiveCatalog == null) {
       throw StateError('QuickCheckService requires an IndicatorCatalog');
     }
-    final indicators = deriveStaticIndicators(inputUrl: input.url, evidence: withTls, catalog: effectiveCatalog);
+    final indicators = deriveStaticIndicators(
+      inputUrl: input.url,
+      evidence: withTls,
+      catalog: effectiveCatalog,
+      hostnameFindings: hostnameFindings,
+    );
 
     // Threat intelligence: hostnames only, degrading honestly when unconfigured
     final chainUrls = [
@@ -118,6 +152,7 @@ class QuickCheckService {
       'confidence': assessment.confidence,
       'summary': assessment.summary,
       'redirects': [for (final hop in withTls.hops) hop.toJson()],
+      if (hostnameFindings.isNotEmpty) 'hostnameFindings': [for (final finding in hostnameFindings) finding.toJson()],
       if (withTls.tls != null) 'tls': withTls.tls!.toJson(),
       'indicators': [for (final indicator in indicators) indicator.toJson()],
       'threatIntel': {'sourcesChecked': outcome.sourcesChecked, 'sourcesFailed': outcome.sourcesFailed},
@@ -126,8 +161,7 @@ class QuickCheckService {
   }
 
   Future<ThreatIntelOutcome> _lookupThreatIntel(List<String> urls) async {
-    final client = _urlhaus;
-    if (client == null) {
+    if (_urlhausAuthKey.isEmpty) {
       return ThreatIntelOutcome.empty;
     }
     final hosts = <String>[];
@@ -144,12 +178,35 @@ class QuickCheckService {
     if (hosts.isEmpty) {
       return ThreatIntelOutcome.empty;
     }
-    try {
-      final matches = await client.lookup(hosts: hosts, urls: urls);
-      return ThreatIntelOutcome(matches: matches, sourcesChecked: const ['urlhaus'], sourcesFailed: const []);
-    } on Object {
-      return const ThreatIntelOutcome(matches: [], sourcesChecked: [], sourcesFailed: ['urlhaus']);
+    // Keep answers from hosts that responded before the aggregate deadline.
+    final elapsed = Stopwatch()..start();
+    final matches = <ThreatIntelMatch>[];
+    var answered = false;
+    for (final host in hosts) {
+      final remaining = _urlhausTimeout - elapsed.elapsed;
+      if (remaining <= Duration.zero) {
+        break;
+      }
+
+      HttpClient? transport;
+      final client = UrlhausClient(authKey: _urlhausAuthKey, clientFactory: () => transport = _urlhausClientFactory());
+      try {
+        matches.addAll(await client.lookup(hosts: [host], urls: urls).timeout(remaining));
+        answered = true;
+      } on TimeoutException {
+        break;
+      } on Object {
+        // One unavailable host does not invalidate earlier answers.
+        continue;
+      } finally {
+        transport?.close(force: true);
+      }
     }
+    return ThreatIntelOutcome(
+      matches: matches,
+      sourcesChecked: answered ? const ['urlhaus'] : const [],
+      sourcesFailed: answered ? const [] : const ['urlhaus'],
+    );
   }
 
   static int _severityRank(String severity) => switch (severity) {
@@ -201,7 +258,8 @@ String _lowerConfidence(String confidence) {
   return _confidenceOrder[index > 0 ? index - 1 : 0];
 }
 
-/// Deterministic, explainable scoring — a port of the backend's `assess_risk`.
+/// Deterministic scoring based on the backend's `assess_risk`, with a separate
+/// hostname lookalike weight for Quick Check.
 ///
 /// Confidence is structurally capped: the static tier never captures a
 /// screenshot or behavioral evidence, and sophisticated phishing detects
@@ -213,7 +271,11 @@ StaticRiskAssessment assessStaticRisk({
   required bool pageLoaded,
   IndicatorCatalog? catalog,
 }) {
-  int weightOf(String code) => catalog?.weightOf(code) ?? _defaultWeights[code] ?? 0;
+  int weightOf(String code) => switch (code) {
+    hostnameLookalikeCode => 10,
+    'punycode_domain' => 0,
+    _ => catalog?.weightOf(code) ?? _defaultWeights[code] ?? 0,
+  };
   final codes = indicators.map((indicator) => indicator.code).toSet();
   var score = 0;
   for (final code in codes) {
@@ -290,7 +352,6 @@ const _defaultWeights = {
   'client_side_redirect': 5,
   'excessive_redirects': 15,
   'ip_address_host': 15,
-  'punycode_domain': 10,
   'deep_subdomain': 5,
   'insecure_transport': 10,
   'invalid_certificate': 30,
@@ -299,7 +360,7 @@ const _defaultWeights = {
   'analysis_truncated': 0,
 };
 
-const _indicatorTitles = {
+const Map<String, String> _indicatorTitles = {
   'known_malicious_url': 'listed as malicious',
   'previously_reported_url': 'previously reported link',
   'host_serving_malware': 'host currently serving malware',
@@ -314,7 +375,7 @@ const _indicatorTitles = {
   'client_side_redirect': 'redirects inside the page',
   'excessive_redirects': 'too many redirects',
   'ip_address_host': 'uses a numeric address instead of a name',
-  'punycode_domain': 'lookalike characters in the name',
+  hostnameLookalikeCode: 'lookalike characters in the hostname',
   'deep_subdomain': 'unusually long address',
   'insecure_transport': 'not encrypted',
   'invalid_certificate': 'invalid certificate',

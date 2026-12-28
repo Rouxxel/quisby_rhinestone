@@ -22,6 +22,61 @@ void main() {
       expect(payload.isSensitive, isFalse);
     });
 
+    test('keeps a single canonical destination and preserves the explicitly supplied port', () {
+      const original = '  HTTPS://ACCOUNT.test:443/menu?x=1#top  ';
+      final payload = expectType<UrlPayload>(original);
+      final destination = UrlHeuristics.parseWebUrl(original)!;
+      expect(payload.raw, original);
+      expect(destination.uri, payload.uri);
+      expect(destination.uri.host, 'account.test');
+      expect(destination.explicitPort, 443);
+      expect(UrlHeuristics.parseWebUrl('https://account.test/')!.explicitPort, isNull);
+
+      final ipv6 = UrlHeuristics.parseWebUrl('https://[2001:db8::1]:8443/')!;
+      expect(ipv6.uri.host, '2001:db8::1');
+      expect(ipv6.explicitPort, 8443);
+    });
+
+    test('resolves the host after userinfo and preserves the credential warning', () {
+      const original = 'https://label.test@account.test:8443/menu';
+      final destination = UrlHeuristics.parseWebUrl(original)!;
+      final payload = expectType<UrlPayload>(original);
+      expect(destination.uri, payload.uri);
+      expect(destination.uri.host, 'account.test');
+      expect(destination.explicitPort, 8443);
+      expect(payload.warnings.map((warning) => warning.code), contains(UrlWarningCode.embeddedCredentials));
+    });
+
+    test('canonicalizes a valid internationalized host without changing the source', () {
+      const original = 'https://caf\u00E9.test/menu?x=1#top';
+      final payload = expectType<UrlPayload>(original);
+      final ascii = expectType<UrlPayload>('https://xn--caf-dma.test/menu?x=1#top');
+      expect(payload.raw, original);
+      expect(payload.uri, ascii.uri);
+      expect(payload.uri.host, 'xn--caf-dma.test');
+      expect(payload.warnings.map((warning) => warning.code), contains(UrlWarningCode.nonAsciiHost));
+    });
+
+    test('keeps malformed or ambiguous web authorities inert', () {
+      for (final original in [
+        'https://account .test/',
+        'https://account\t.test/',
+        r'https://account.test\folder',
+        'https://@account.test/',
+        'https://one@two@account.test/',
+        'https://account%2Etest/',
+        'https://account.test:/',
+        'https://account.test:0/',
+        'https://account.test:65536/',
+        'https://account.123/',
+      ]) {
+        expect(UrlHeuristics.parseWebUrl(original), isNull, reason: original);
+        final payload = expectType<UnknownPayload>(original);
+        expect(payload.raw, original);
+        expect(payload.reason, UnknownReason.malformed);
+      }
+    });
+
     test('query and fragment are preserved', () {
       expect(expectType<UrlPayload>('https://a.test/p?x=1#top').uri.fragment, 'top');
     });
@@ -202,6 +257,25 @@ void main() {
     test('colon text that is not a scheme stays text', () => expectType<TextPayload>('Note: bring tickets'));
     test('empty', () => expect(expectType<UnknownPayload>('   ').reason, UnknownReason.empty));
     test('oversized', () => expect(expectType<UnknownPayload>('a' * 5000).reason, UnknownReason.oversized));
+    test('enforces the UTF-8 byte limit for multibyte QR text', () {
+      final withinLimit = '\u3042' * ((PayloadClassifier.maxUtf8Bytes - 2) ~/ 3);
+      final atLimit = '${withinLimit}AB';
+      expectType<TextPayload>(atLimit);
+      expect(expectType<UnknownPayload>('${atLimit}C').reason, UnknownReason.oversized);
+    });
+
+    test('rejects oversized whitespace before trying to interpret it as empty', () {
+      final whitespace = ' ' * (PayloadClassifier.maxLength + 1);
+      expect(PayloadClassifier.isWithinInputLimits(whitespace), isFalse);
+      expect(expectType<UnknownPayload>(whitespace).reason, UnknownReason.oversized);
+    });
+
+    test('malformed escaped fields and URI values produce a malformed result', () {
+      for (final value in ['WIFI:S:Example;malformed;', 'MECARD:malformed;', 'SMSTO:+15551234567?body=%', 'tel:%']) {
+        expect(expectType<UnknownPayload>(value).reason, UnknownReason.malformed);
+      }
+    });
+
     test('control characters', () {
       expect(expectType<UnknownPayload>('hello\u0007world').reason, UnknownReason.controlCharacters);
     });

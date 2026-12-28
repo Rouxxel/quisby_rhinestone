@@ -114,15 +114,18 @@ class StaticFetcher {
   final int maxHops;
   final int maxBytes;
   final Duration perHopTimeout;
+
+  /// Absolute budget across DNS, redirects, headers and response bodies.
   final Duration totalTimeout;
 
   static const userAgent = 'quisby-rhinestone-quickcheck/1.0';
+  static const tlsProbeTimeout = Duration(seconds: 8);
 
   /// Follows [rawUrl] and returns what was observed. Policy rejections of the
   /// initial URL throw [UrlPolicyException]; failures mid-chain are captured
   /// in the evidence instead, because partial evidence is still evidence.
   Future<FetchEvidence> fetch(String rawUrl) async {
-    final deadline = DateTime.now().add(totalTimeout);
+    final elapsed = Stopwatch()..start();
     var current = normalizeUrl(rawUrl, policy);
     final hops = <RedirectHop>[];
     var redirectLimitReached = false;
@@ -130,27 +133,26 @@ class StaticFetcher {
 
     for (var hopIndex = 0; ; hopIndex++) {
       hops.add(RedirectHop(sequence: hopIndex, url: current.url));
-      // Every hop is validated against the destination policy before connecting
-      await checkDestination(current, policy: policy, resolver: _resolver);
-
-      final client = _clientFactory()
-        ..userAgent = userAgent
-        // Bad certificates are accepted for evidence gathering: nothing is ever
-        // rendered or executed, and an invalid certificate is itself evidence.
-        // Validity is established independently by the TLS probe.
-        ..badCertificateCallback = (cert, host, port) => true;
+      HttpClient? client;
+      StreamIterator<List<int>>? body;
       try {
-        final remaining = deadline.difference(DateTime.now());
-        if (remaining.isNegative) {
-          return FetchEvidence(hops: hops, error: 'timeout');
-        }
-        final request = await client
-            .openUrl('GET', Uri.parse(current.url))
-            .timeout(remaining < perHopTimeout ? remaining : perHopTimeout);
+        // Every hop is validated against the destination policy before connecting.
+        final lookupBudget = _remaining(elapsed);
+        await checkDestination(current, policy: policy, resolver: _resolver).timeout(lookupBudget);
+
+        final connectionBudget = _remaining(elapsed, cap: perHopTimeout);
+        client = _clientFactory()
+          ..userAgent = userAgent
+          // Bad certificates are accepted for evidence gathering: nothing is ever
+          // rendered or executed, and an invalid certificate is itself evidence.
+          // Validity is established independently by the TLS probe.
+          ..badCertificateCallback = (cert, host, port) => true;
+        final request = await client.openUrl('GET', Uri.parse(current.url)).timeout(connectionBudget);
         request
           ..followRedirects = false
           ..maxRedirects = 0;
-        final response = await request.close().timeout(perHopTimeout);
+        final headerBudget = _remaining(elapsed, cap: perHopTimeout);
+        final response = await request.close().timeout(headerBudget);
 
         final status = response.statusCode;
         final headers = <String, String>{};
@@ -184,7 +186,8 @@ class StaticFetcher {
           final NormalizedUrl next;
           try {
             next = normalizeUrl(resolved, policy);
-            await checkDestination(next, policy: policy, resolver: _resolver);
+            final redirectBudget = _remaining(elapsed);
+            await checkDestination(next, policy: policy, resolver: _resolver).timeout(redirectBudget);
           } on UrlPolicyException {
             redirectBlocked = true;
             return _finish(
@@ -201,7 +204,6 @@ class StaticFetcher {
             );
           }
           current = next;
-          client.close();
           continue;
         }
 
@@ -210,8 +212,13 @@ class StaticFetcher {
         String? html;
         var byteLimitReached = false;
         final buffer = BytesBuilder();
-        await for (final chunk in response.timeout(perHopTimeout)) {
-          buffer.add(chunk);
+        body = StreamIterator(response);
+        while (true) {
+          final chunkBudget = _remaining(elapsed, cap: perHopTimeout);
+          if (!await body.moveNext().timeout(chunkBudget)) {
+            break;
+          }
+          buffer.add(body.current);
           if (buffer.length > maxBytes) {
             byteLimitReached = true;
             break;
@@ -234,12 +241,27 @@ class StaticFetcher {
           redirectBlocked,
           null,
         );
+      } on TimeoutException {
+        return FetchEvidence(hops: hops, error: 'timeout');
+      } on UrlPolicyException {
+        rethrow;
       } on Object catch (error) {
         return FetchEvidence(hops: hops, error: error.runtimeType.toString());
       } finally {
-        client.close();
+        client?.close(force: true);
+        if (body != null) {
+          await body.cancel();
+        }
       }
     }
+  }
+
+  Duration _remaining(Stopwatch elapsed, {Duration? cap}) {
+    final remaining = totalTimeout - elapsed.elapsed;
+    if (remaining <= Duration.zero) {
+      throw TimeoutException('Quick Check fetch deadline expired');
+    }
+    return cap != null && cap < remaining ? cap : remaining;
   }
 
   FetchEvidence _finish(
@@ -281,7 +303,7 @@ class StaticFetcher {
       return evidence;
     }
     final normalized = normalizeUrl(finalUrl, policy);
-    final tls = await _tlsProber(normalized.host, normalized.port);
+    final tls = await _tlsProber(normalized.host, normalized.port).timeout(tlsProbeTimeout, onTimeout: () => null);
     return FetchEvidence(
       hops: evidence.hops,
       finalUrl: evidence.finalUrl,
@@ -302,11 +324,16 @@ class StaticFetcher {
 /// Probes the TLS certificate of a host: validity is what the platform verifier
 /// decides (the bad-certificate callback only fires when verification fails),
 /// while the certificate details are still captured for the report.
-Future<TlsEvidence?> probeTlsCertificate(String host, int port, {Duration timeout = const Duration(seconds: 8)}) async {
+Future<TlsEvidence?> probeTlsCertificate(
+  String host,
+  int port, {
+  Duration timeout = StaticFetcher.tlsProbeTimeout,
+}) async {
   var verificationFailed = false;
   X509Certificate? certificate;
+  SecureSocket? socket;
   try {
-    final socket = await SecureSocket.connect(
+    socket = await SecureSocket.connect(
       host,
       port,
       timeout: timeout,
@@ -318,9 +345,10 @@ Future<TlsEvidence?> probeTlsCertificate(String host, int port, {Duration timeou
       },
     );
     certificate ??= socket.peerCertificate;
-    socket.destroy();
   } on Object {
     return null;
+  } finally {
+    socket?.destroy();
   }
   final cert = certificate;
   if (cert == null) {

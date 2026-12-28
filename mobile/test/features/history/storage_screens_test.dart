@@ -1,16 +1,22 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:quisby_rhinestone/app/app.dart';
 import 'package:quisby_rhinestone/app/router.dart';
 import 'package:quisby_rhinestone/core/config/app_config.dart';
+import 'package:quisby_rhinestone/core/external_actions.dart';
 import 'package:quisby_rhinestone/core/providers.dart';
 import 'package:quisby_rhinestone/data/local_settings.dart';
 import 'package:quisby_rhinestone/data/providers.dart';
 import 'package:quisby_rhinestone/data/scan_repository.dart';
+import 'package:quisby_rhinestone/design/theme.dart';
+import 'package:quisby_rhinestone/features/analysis/analysis_controller.dart';
 import 'package:quisby_rhinestone/features/history/history_detail_screen.dart';
 import 'package:quisby_rhinestone/features/history/history_screen.dart';
 import 'package:quisby_rhinestone/features/payload_result/payload.dart';
+import 'package:quisby_rhinestone/features/payload_result/redaction.dart';
+import 'package:quisby_rhinestone/features/quick_check/quick_check_controller.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:shared_preferences_platform_interface/in_memory_shared_preferences_async.dart';
 import 'package:shared_preferences_platform_interface/shared_preferences_async_platform_interface.dart';
@@ -27,10 +33,38 @@ void main() {
   });
   tearDown(() => t.dispose());
 
-  Future<void> open(WidgetTester tester, String location) async {
+  Future<void> open(
+    WidgetTester tester,
+    String location, {
+    bool captureActions = false,
+    ExternalLauncher? launcher,
+  }) async {
     tester.view.physicalSize = const Size(900, 2400);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
+    final GoRouter? router;
+    if (captureActions) {
+      router = GoRouter(
+        initialLocation: location,
+        routes: [
+          GoRoute(
+            path: '/history/:id',
+            builder: (context, state) => HistoryDetailScreen(entryId: state.pathParameters['id']!),
+          ),
+          GoRoute(
+            path: AppRoutes.quickCheck,
+            builder: (context, state) => _CapturedDestination((state.extra! as QuickCheckRequest).url),
+          ),
+          GoRoute(
+            path: AppRoutes.analysis,
+            builder: (context, state) => _CapturedDestination((state.extra! as AnalysisRequest).url),
+          ),
+        ],
+      );
+      addTearDown(router.dispose);
+    } else {
+      router = null;
+    }
     await tester.runAsync(() async {
       await tester.pumpWidget(
         ProviderScope(
@@ -42,8 +76,11 @@ void main() {
             databaseProvider.overrideWithValue(t.db),
             scanRepositoryProvider.overrideWithValue(t.repository),
             storageServiceProvider.overrideWithValue(t.storage),
+            if (launcher != null) externalLauncherProvider.overrideWithValue(launcher),
           ],
-          child: QuisbyRhinestoneApp(initialLocation: location),
+          child: router == null
+              ? QuisbyRhinestoneApp(initialLocation: location)
+              : MaterialApp.router(theme: VictorianTheme.light(), routerConfig: router),
         ),
       );
       await Future<void>.delayed(const Duration(milliseconds: 300));
@@ -86,6 +123,116 @@ void main() {
       await settle(tester);
       expect(find.text('Wi-Fi: Lobby'), findsOneWidget);
       expect(find.text('https://older.test/'), findsNothing);
+    });
+
+    testWidgets('history list masks authenticator codes and credentials in legacy previews', (tester) async {
+      await tester.runAsync(() async {
+        await t.repository.saveScan(t.scan('otpauth://totp/Demo?secret=fixture-otp'));
+        final id = await t.repository.saveScan(t.scan('https://safe.example/'));
+        await t.db.update(
+          'scan_entries',
+          {'payload_preview': 'https://safe.example/#/callback?token=fixture-legacy'},
+          where: 'id = ?',
+          whereArgs: [id],
+        );
+      });
+      await open(tester, AppRoutes.history);
+      await settle(tester);
+      expect(find.text(Redaction.otpPreview), findsOneWidget);
+      expect(find.text('https://safe.example/#/callback?token=${Redaction.mask}'), findsOneWidget);
+      expect(find.textContaining('fixture-'), findsNothing);
+    });
+
+    testWidgets('legacy credential links remain readable and can only copy a redacted destination', (tester) async {
+      const raw = 'https://safe.example/?token=fixture-history&view=ok';
+      const safe = 'https://safe.example/?token=${Redaction.mask}&view=ok';
+      final launcher = _ClipboardRecorder();
+      final id = (await tester.runAsync(() async {
+        final scan = await t.repository.saveScan(t.scan(raw, snapshot: await pngBytes()));
+        await t.db.update(
+          'scan_entries',
+          {'payload_preview': raw, 'payload_full': raw, 'payload_sensitive': 0},
+          where: 'id = ?',
+          whereArgs: [scan],
+        );
+        return scan;
+      }))!;
+      await open(tester, '/history/$id', launcher: launcher);
+      await settle(tester);
+      expect(find.text(safe), findsOneWidget);
+      expect(find.textContaining('fixture-history'), findsNothing);
+      expect(
+        find.byWidgetPredicate((widget) => widget is Image && widget.semanticLabel == 'Saved QR code'),
+        findsNothing,
+      );
+      expect(find.text('Copy full link'), findsNothing);
+      expect(find.text('Open in browser'), findsNothing);
+      expect(find.text('Quick check'), findsNothing);
+      expect(find.text('Analyze in sandbox'), findsNothing);
+      await tester.tap(find.text('Copy redacted link'));
+      await tester.pumpAndSettle();
+      expect(launcher.copied, [safe]);
+    });
+
+    testWidgets('new redacted saved links cannot launch the preview or request analysis', (tester) async {
+      const raw = 'https://safe.example/reset/fixture-history';
+      const safe = 'https://safe.example/reset/${Redaction.mask}';
+      final launcher = _ClipboardRecorder();
+      final id = (await tester.runAsync(() async {
+        final scan = await t.repository.saveScan(t.scan(raw));
+        expect((await t.repository.detail(scan))!.payloadFull, isNull);
+        return scan;
+      }))!;
+      await open(tester, '/history/$id', launcher: launcher);
+      await settle(tester);
+      expect(find.text(safe), findsOneWidget);
+      expect(find.textContaining('fixture-history'), findsNothing);
+      expect(find.text('Open in browser'), findsNothing);
+      expect(find.text('Quick check'), findsNothing);
+      expect(find.text('Analyze in sandbox'), findsNothing);
+      await tester.tap(find.text('Copy redacted link'));
+      await tester.pumpAndSettle();
+      expect(launcher.copied, [safe]);
+    });
+
+    testWidgets('redacted history records cannot reveal or copy their original credentials', (tester) async {
+      final launcher = _ClipboardRecorder();
+      final id = (await tester.runAsync(() async {
+        final scan = await t.repository.saveScan(
+          t.scan('WIFI:T:WPA;S:Demo;P:fixture-wifi;;', snapshot: await pngBytes()),
+        );
+        expect((await t.repository.detail(scan))!.payloadFull, isNull);
+        return scan;
+      }))!;
+      await open(tester, '/history/$id', launcher: launcher);
+      await settle(tester);
+      expect(find.text('Wi-Fi: Demo'), findsOneWidget);
+      expect(find.textContaining('fixture-wifi'), findsNothing);
+      expect(
+        find.byWidgetPredicate((widget) => widget is Image && widget.semanticLabel == 'Saved QR code'),
+        findsNothing,
+      );
+      expect(find.textContaining('Copy'), findsNothing);
+      expect(find.textContaining('Reveal'), findsNothing);
+      expect(launcher.copied, isEmpty);
+    });
+
+    testWidgets('a saved authenticator QR hides its account setup and snapshot', (tester) async {
+      final id = (await tester.runAsync(() async {
+        return await t.repository.saveScan(
+          t.scan('otpauth://hotp/Demo?secret=fixture-otp', snapshot: await pngBytes()),
+        );
+      }))!;
+      await open(tester, '/history/$id');
+      await settle(tester);
+      expect(find.text(Redaction.otpPreview), findsOneWidget);
+      expect(find.textContaining('fixture-otp'), findsNothing);
+      expect(
+        find.byWidgetPredicate((widget) => widget is Image && widget.semanticLabel == 'Saved QR code'),
+        findsNothing,
+      );
+      expect(find.textContaining('Copy'), findsNothing);
+      expect(find.textContaining('Reveal'), findsNothing);
     });
 
     testWidgets('empty history explains itself', (tester) async {
@@ -178,6 +325,90 @@ void main() {
       expect(find.text('Copy'), findsOneWidget);
       // The actions sit at the top, above the content and everything after it
       expect(tester.getRect(find.text('Copy')).bottom, lessThan(tester.getRect(find.text('Content')).top));
+    });
+
+    testWidgets('history preview and both analysis routes use the same canonical destination', (tester) async {
+      const canonical = 'https://xn--caf-dma.example/menu?q=ok';
+      late String id;
+      await tester.runAsync(() async {
+        await LocalSettingsStore(SharedPreferencesAsync())
+            .save(const LocalSettings(quickCheckDisclosureAccepted: true, remoteDisclosureAccepted: true));
+        id = await t.repository.saveScan(t.scan('https://website.example/menu'));
+        await t.db.update(
+          'scan_entries',
+          {
+            'payload_full': 'HTTPS://Café.Example:443/menu?q=ok',
+            'payload_preview': 'HTTPS://Café.Example:443/menu?q=ok',
+          },
+          where: 'id = ?',
+          whereArgs: [id],
+        );
+      });
+      await open(tester, '/history/$id', captureActions: true);
+      await settle(tester);
+      expect(find.text(canonical), findsOneWidget);
+      expect(find.text('Scheme'), findsOneWidget);
+      expect(find.text('Hostname (ASCII)'), findsOneWidget);
+      expect(find.text('xn--caf-dma.example'), findsOneWidget);
+      expect(find.text('Hostname (Unicode)'), findsOneWidget);
+      expect(find.text('café.example'), findsOneWidget);
+      expect(find.text('Port (explicit)'), findsOneWidget);
+      expect(find.text('443'), findsOneWidget);
+
+      for (final label in ['Quick check', 'Analyze in sandbox']) {
+        await tester.tap(find.text(label));
+        await settle(tester);
+        expect(find.text('Requested URL: $canonical'), findsOneWidget);
+        await tester.tap(find.text('Back to history'));
+        await settle(tester);
+      }
+    });
+
+    testWidgets('history shows the destination of long URLs and escapes hidden characters', (tester) async {
+      final url = 'https://website.example:8443/%E2%81%A7%E2%80%A9/${'a' * 700}';
+      late String id;
+      await tester.runAsync(() async {
+        id = await t.repository.saveScan(t.scan(url));
+      });
+      await open(tester, '/history/$id');
+      await settle(tester);
+
+      expect(find.text('Hostname'), findsOneWidget);
+      expect(find.text('website.example'), findsOneWidget);
+      expect(find.text('Port (explicit)'), findsOneWidget);
+      expect(find.text('8443'), findsOneWidget);
+      expect(find.textContaining('[U+2067][U+2029]'), findsOneWidget);
+      expect(find.text(url), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('unsafe legacy links cannot open or analyze and do not reveal userinfo', (tester) async {
+      for (final raw in [
+        'https://invalid host:fixture-secret@website.example/menu',
+        'https://fixture-user:fixture-secret@website.example/menu',
+      ]) {
+        late String id;
+        await tester.runAsync(() async {
+          id = await t.repository.saveScan(t.scan('https://website.example/menu'));
+          await t.db.update(
+            'scan_entries',
+            {'payload_full': raw, 'payload_preview': raw},
+            where: 'id = ?',
+            whereArgs: [id],
+          );
+        });
+        await open(tester, '/history/$id', captureActions: true);
+        await settle(tester);
+        for (final label in ['Open in browser', 'Quick check', 'Analyze in sandbox']) {
+          expect(find.text(label), findsNothing);
+        }
+        expect(find.textContaining('fixture-secret'), findsNothing);
+        expect(find.textContaining('fixture-user'), findsNothing);
+        if (!raw.contains('invalid host')) {
+          expect(find.text('Hostname'), findsOneWidget);
+          expect(find.text('website.example'), findsOneWidget);
+        }
+      }
     });
 
     testWidgets('detail after a static quick check offers only the sandbox escalation', (tester) async {
@@ -317,4 +548,30 @@ void main() {
     expect(id, isNull);
     expect(await tester.runAsync(() => t.repository.count()), 0);
   });
+}
+
+class _ClipboardRecorder implements ExternalLauncher {
+  final copied = <String>[];
+
+  @override
+  Future<void> copy(String text) async => copied.add(text);
+
+  @override
+  Future<bool> open(Uri uri) async => false;
+}
+
+class _CapturedDestination extends StatelessWidget {
+  const new(this.url);
+
+  final String url;
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    body: Column(
+      children: [
+        Text('Requested URL: $url'),
+        TextButton(onPressed: () => context.pop(), child: const Text('Back to history')),
+      ],
+    ),
+  );
 }

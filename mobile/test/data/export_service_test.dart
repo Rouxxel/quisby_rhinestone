@@ -104,13 +104,111 @@ void main() {
       expect(entries, isNot(contains('user:pw')));
     });
 
-    test('complete export includes raw payloads and classification detail', () async {
-      await t.repository.saveScan(t.scan('https://example.com/?token=secret123'));
+    test('redacted archive omits legacy content and derivatives from every table and manifest', () async {
+      const marker = 'fixture-legacy-private-data';
+      final id = await t.repository.saveScan(t.scan('https://example.test/', snapshot: await pngBytes()));
+      final reportId = await t.repository.saveReportCopy(
+        id,
+        report,
+        screenshot: await pngBytes(),
+        screenshotMimeType: 'image/png',
+      );
+      const privateUrl = 'https://example.test/private/$marker?next=$marker';
+      await t.db.update(
+        'scan_entries',
+        {
+          'payload_preview': privateUrl,
+          'payload_full': privateUrl,
+          'payload_hash': marker,
+          'remote_analysis_id': marker,
+        },
+        where: 'id = ?',
+        whereArgs: [id],
+      );
+      await t.db.update(
+        'analysis_report_copies',
+        {
+          'input_url': privateUrl,
+          'final_url': 'https://$marker:fixture@example.test/path',
+          'summary': marker,
+          'remote_analysis_id': marker,
+          'report_json': jsonEncode({'unknownKey': marker}),
+        },
+        where: 'id = ?',
+        whereArgs: [reportId],
+      );
+      await t.db.update('analysis_indicators', {'message': marker}, where: 'report_copy_id = ?', whereArgs: [reportId]);
+      await t.db.update(
+        'analysis_indicators',
+        {'code': marker},
+        where: 'report_copy_id = ? AND code != ?',
+        whereArgs: [reportId, 'credential_form'],
+      );
+      await t.db.update('redirect_hops', {'url': privateUrl}, where: 'report_copy_id = ?', whereArgs: [reportId]);
+      await t.db.update(
+        'scan_process_events',
+        {
+          'detail_json': jsonEncode({'unknown': marker}),
+        },
+        where: 'scan_entry_id = ?',
+        whereArgs: [id],
+      );
+      final files = await t.db.query('local_artifacts');
+      for (final (i, file) in files.indexed) {
+        final name = '$marker-$i.png';
+        await t.artifacts.fileFor(file['relative_path']! as String).rename(t.artifacts.fileFor(name).path);
+        await t.db.update(
+          'local_artifacts',
+          {'relative_path': name, 'sha256': marker},
+          where: 'id = ?',
+          whereArgs: [file['id']],
+        );
+      }
+      final textArchive = unzip((await service.export(const ExportOptions())).file);
+      expect(textArchive.files, hasLength(7));
+      for (final file in textArchive.files) {
+        expect(file.name, isNot(contains(marker)));
+        expect(utf8.decode(file.content as List<int>), isNot(contains(marker)), reason: file.name);
+      }
+      expect(csv(textArchive, 'scan_entries.csv'), contains('https://example.test'));
+      expect(csv(textArchive, 'analysis_reports.csv'), contains('https://example.test'));
+      final indicators = csv(textArchive, 'analysis_indicators.csv');
+      expect(indicators, contains(',page_behavior,high,medium,'));
+      expect(indicators, isNot(contains('credential_form')));
+      expect(csv(textArchive, 'redirect_hops.csv'), contains('https://example.test'));
+
+      final withImages = unzip(
+        (await service.export(const ExportOptions(includeSnapshots: true, includeArtifacts: true))).file,
+      );
+      final imageMembers = withImages.files.where((file) => file.name.startsWith('artifacts/'));
+      expect(imageMembers, hasLength(2));
+      for (final file in imageMembers) {
+        expect(file.name, isNot(contains(marker)));
+        expect(csv(withImages, 'artifacts.csv'), contains(file.name.substring('artifacts/'.length)));
+      }
+      expect(csv(withImages, 'artifacts.csv'), isNot(contains(marker)));
+    });
+
+    test('complete export includes retained payloads but cannot recover newly omitted credentials', () async {
+      const ordinary = 'https://example.com/?view=menu';
+      const legacy = 'https://example.com/?token=fixture-legacy';
+      const newCredential = 'fixture-newly-omitted';
+
+      await t.repository.saveScan(t.scan(ordinary));
+      final legacyId = await t.repository.saveScan(t.scan(legacy));
+      // Emulate an older row with a retained full payload; F-07 never rewrites it.
+      await t.db.update('scan_entries', {'payload_full': legacy}, where: 'id = ?', whereArgs: [legacyId]);
+      await t.repository.saveScan(t.scan('https://example.com/?token=$newCredential'));
+
       final archive = unzip((await service.export(const ExportOptions(profile: ExportProfile.complete))).file);
       final entries = csv(archive, 'scan_entries.csv');
       expect(entries, contains('payload_full'));
       expect(entries, contains('classification_json'));
-      expect(entries, contains('secret123'));
+      expect(entries, contains('$ordinary,$ordinary'));
+      expect(entries, contains(legacy));
+      for (final file in archive.files.where((file) => file.isFile)) {
+        expect(utf8.decode(file.content as List<int>), isNot(contains(newCredential)), reason: file.name);
+      }
     });
 
     test('Wi-Fi passwords never appear even in a complete export', () async {

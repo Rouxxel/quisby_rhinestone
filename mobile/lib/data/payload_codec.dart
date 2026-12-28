@@ -7,12 +7,12 @@ import 'package:quisby_rhinestone/features/payload_result/url_heuristics.dart';
 
 /// Converts classified payloads into what the local archive stores.
 ///
-/// Secrets that are not needed later (Wi-Fi passwords) are never written:
-/// the stored classification and previews omit them entirely.
+/// Sensitive scans retain an inspectable preview and classification, never a
+/// raw payload that could reveal the secret or launch a substituted target.
 abstract final class PayloadCodec {
   static const maxPreviewLength = 500;
 
-  static Map<String, Object?> classification(QrPayload payload) => {
+  static Map<String, Object?> _classification(QrPayload payload) => {
     'type': payload.type.name,
     ...switch (payload) {
       UrlPayload(:final uri) => {'host': uri.host, 'scheme': uri.scheme},
@@ -75,28 +75,67 @@ abstract final class PayloadCodec {
     _ => null,
   };
 
-  /// Human-readable, redacted, length-capped preview.
-  static String preview(QrPayload payload) {
-    final text = switch (payload) {
+  static ({String preview, String? full, bool sensitive, String hash, Map<String, Object?> classification}) encode(
+    QrPayload payload,
+  ) {
+    final oversized = payload is UnknownPayload && payload.reason == UnknownReason.oversized;
+    final raw = oversized ? '' : payload.raw.trim();
+    final fields = redactMetadata(_classification(payload));
+    final redacted = switch (payload) {
       UrlPayload(:final uri) => Redaction.url(uri),
-      WifiPayload(:final ssid) => 'Wi-Fi: $ssid',
-      UnknownPayload(:final reason) when reason == UnknownReason.controlCharacters => payload.raw.replaceAll(
-        RegExp(r'[\x00-\x1F\x7F]'),
-        '�',
-      ),
-      _ => payload.raw.trim(),
+      WifiPayload() => raw,
+      _ => Redaction.payloadText(raw),
     };
-    return text.length <= maxPreviewLength ? text : '${text.substring(0, maxPreviewLength)}…';
+    final payloadRedacted = switch (payload) {
+      UrlPayload(:final uri) => redacted != uri.toString(),
+      _ => redacted != raw,
+    };
+    final sensitive = payload.isSensitive || payloadRedacted || fields.redacted;
+    final text = switch (payload) {
+      WifiPayload(:final ssid) => 'Wi-Fi: ${Redaction.payloadText(ssid)}',
+      UrlPayload() => redacted,
+      _ when oversized => 'Payload too large to save.',
+      _ when fields.redacted && !payloadRedacted => 'Sensitive content hidden.',
+      UnknownPayload(reason: UnknownReason.controlCharacters) => redacted.replaceAll(RegExp(r'[\x00-\x1F\x7F]'), '�'),
+      _ => redacted,
+    };
+    final preview = text.length <= maxPreviewLength ? text : '${text.substring(0, maxPreviewLength)}…';
+    final full = sensitive || oversized ? null : payload.raw;
+    final hash = sha256.convert(utf8.encode('${payload.type.name}\n${full ?? preview}')).toString();
+    return (preview: preview, full: full, sensitive: sensitive, hash: hash, classification: fields.data);
   }
 
-  /// Full payload worth keeping, or `null` when it carries a secret or is oversized.
-  static String? full(QrPayload payload) => switch (payload) {
-    WifiPayload(isSensitive: true) => null,
-    UnknownPayload(reason: UnknownReason.oversized) => null,
-    _ => payload.raw,
-  };
+  /// Redacts strings before a structured copy is written, including nested URL
+  /// evidence in reports. A diagnostic code is metadata, not a credential.
+  static ({Map<String, Object?> data, bool redacted}) redactMetadata(Map<String, Object?> input) {
+    var redacted = false;
+    String conceal() {
+      redacted = true;
+      return Redaction.mask;
+    }
 
-  /// Stable hash for grouping repeated scans (computed over what is stored, never over secrets).
-  static String hash(QrPayload payload) =>
-      sha256.convert(utf8.encode('${payload.type.name}\n${full(payload) ?? preview(payload)}')).toString();
+    Object? redact(Object? value) {
+      if (value is String) {
+        final safe = Redaction.payloadText(value);
+        redacted |= safe != value;
+        return safe;
+      }
+      if (value is List<Object?>) {
+        return value.map(redact).toList();
+      }
+      if (value is Map<String, Object?>) {
+        return {
+          for (final entry in value.entries)
+            entry.key:
+                entry.key != 'code' && UrlHeuristics.sensitiveParameter.hasMatch(entry.key) && entry.value != null
+                ? conceal()
+                : redact(entry.value),
+        };
+      }
+      return value;
+    }
+
+    final data = redact(input)! as Map<String, Object?>;
+    return (data: data, redacted: redacted);
+  }
 }

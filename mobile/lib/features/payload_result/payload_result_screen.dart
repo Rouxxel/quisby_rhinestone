@@ -11,6 +11,7 @@ import 'package:quisby_rhinestone/features/payload_result/confirm_action_dialog.
 import 'package:quisby_rhinestone/features/payload_result/payload.dart';
 import 'package:quisby_rhinestone/features/payload_result/redaction.dart';
 import 'package:quisby_rhinestone/features/payload_result/url_heuristics.dart';
+import 'package:quisby_rhinestone/features/quick_check/hostname_spoof.dart';
 import 'package:quisby_rhinestone/features/quick_check/quick_check_controller.dart';
 import 'package:quisby_rhinestone/features/quick_check/quick_check_report_screen.dart';
 import 'package:quisby_rhinestone/features/scanner/scan_result.dart';
@@ -29,14 +30,42 @@ class PayloadResultScreen extends ConsumerStatefulWidget {
 
 class _PayloadResultScreenState extends ConsumerState<PayloadResultScreen> {
   var _revealed = false;
+  var _scanVersion = Object();
+
+  @override
+  void didUpdateWidget(covariant PayloadResultScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.result, widget.result)) {
+      _scanVersion = Object();
+      _revealed = false;
+    }
+  }
 
   QrPayload get _payload => widget.result.payload;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final details = _details();
-    final actions = _actions();
+    final payload = _payload;
+    final oversized = payload is UnknownPayload && payload.reason == UnknownReason.oversized;
+    final raw = oversized ? '' : payload.raw.trim();
+    final safeText = Redaction.payloadText(raw);
+    final safeUrl = payload is UrlPayload ? Redaction.url(payload.uri) : null;
+    final maskedUrl = payload is UrlPayload && safeUrl != payload.uri.toString();
+    final sensitive = payload.isSensitive || maskedUrl || (payload is! WifiPayload && safeText != raw) || oversized;
+    final canReveal = switch (payload) {
+      WifiPayload(:final password) => password != null && password.isNotEmpty,
+      UrlPayload(:final uri) => maskedUrl && uri.userInfo.isEmpty,
+      _ => false,
+    };
+    final version = _scanVersion;
+    final details = _details(safeText: safeText, safeUrl: safeUrl);
+    final previewIsFormatted = payload is UrlPayload || payload is DeepLinkPayload || payload is UnknownPayload;
+    final actions = _actions(raw: raw, safeText: safeText, safeUrl: safeUrl, maskedUrl: maskedUrl);
+    final destination = switch (_payload) {
+      final UrlPayload p => UrlHeuristics.parseWebUrl(p.raw),
+      _ => null,
+    };
     final actionPanel = actions.isEmpty
         ? null
         : Column(crossAxisAlignment: CrossAxisAlignment.stretch, spacing: 8, children: actions);
@@ -48,7 +77,7 @@ class _PayloadResultScreenState extends ConsumerState<PayloadResultScreen> {
           children: [
             CartoucheHeader(title: _title(_payload.type), subtitle: 'Nothing has been opened'),
             const SizedBox(height: 16),
-            if (widget.result.snapshot != null)
+            if (widget.result.snapshot != null && !sensitive)
               // The actions hang in the picture's own frame, as its predella
               Center(
                 child: FractionallySizedBox(
@@ -66,16 +95,26 @@ class _PayloadResultScreenState extends ConsumerState<PayloadResultScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  for (final (label, value) in details) ...[
-                    Text(label, style: theme.textTheme.labelMedium),
-                    SelectableText(value, style: theme.textTheme.bodyLarge),
+                  if (destination != null) ...[
+                    WebDestinationDetails(destination: destination),
                     const SizedBox(height: 8),
                   ],
-                  if (_payload.isSensitive)
+                  for (final (label, value) in details) ...[
+                    Text(label, style: theme.textTheme.labelMedium),
+                    if (_revealed)
+                      Text(value, style: theme.textTheme.bodyLarge)
+                    else
+                      SelectableText(
+                        previewIsFormatted ? value : Redaction.payloadText(value),
+                        style: theme.textTheme.bodyLarge,
+                      ),
+                    const SizedBox(height: 8),
+                  ],
+                  if (canReveal)
                     Align(
                       alignment: Alignment.centerLeft,
                       child: TextButton.icon(
-                        onPressed: () => setState(() => _revealed = !_revealed),
+                        onPressed: () => _toggleReveal(version),
                         icon: Icon(_revealed ? Icons.visibility_off : Icons.visibility),
                         label: Text(_revealed ? 'Hide sensitive details' : 'Reveal sensitive details'),
                       ),
@@ -107,9 +146,9 @@ class _PayloadResultScreenState extends ConsumerState<PayloadResultScreen> {
 
   String _secret(String? value) => _revealed ? (value ?? '') : Redaction.secret(value);
 
-  List<(String, String)> _details() => switch (_payload) {
-    final UrlPayload p => [('Address', _revealed ? p.raw.trim() : Redaction.url(p.uri)), ('Website', p.uri.host)],
-    final DeepLinkPayload p => [('App scheme', p.scheme), ('Link', p.raw.trim())],
+  List<(String, String)> _details({required String safeText, required String? safeUrl}) => switch (_payload) {
+    final UrlPayload p => [('Address', Redaction.webPreview(_revealed ? p.raw.trim() : safeUrl!))],
+    final DeepLinkPayload p => [('App scheme', p.scheme), ('Link', Redaction.webPreview(safeText))],
     final WifiPayload p => [
       ('Network name', p.ssid),
       ('Security', p.security.name.toUpperCase()),
@@ -147,7 +186,7 @@ class _PayloadResultScreenState extends ConsumerState<PayloadResultScreen> {
     final TextPayload p => [('Text', p.raw), for (final url in p.embeddedUrls) ('Contains link', url)],
     final UnknownPayload p => [
       ('Why', _unknownReason(p.reason)),
-      if (p.reason != UnknownReason.oversized) ('Content', p.raw) else ('Content', '${p.raw.substring(0, 200)}…'),
+      if (safeText.isNotEmpty) ('Content', Redaction.webPreview(safeText)),
     ],
   };
 
@@ -160,11 +199,13 @@ class _PayloadResultScreenState extends ConsumerState<PayloadResultScreen> {
 
   List<UrlWarning> _warnings() => switch (_payload) {
     final UrlPayload p => p.warnings,
-    DeepLinkPayload() => const [
+    final DeepLinkPayload p => [
       UrlWarning(
         UrlWarningCode.embeddedCredentials,
         WarningSeverity.caution,
-        'App links open another app directly and can trigger actions inside it.',
+        ExternalHandoff.forUri(Uri.tryParse(p.raw.trim())) == null
+            ? 'This app link is available for inspection only.'
+            : 'An app link can trigger actions inside another app.',
       ),
     ],
     PaymentPayload() => const [
@@ -184,7 +225,6 @@ class _PayloadResultScreenState extends ConsumerState<PayloadResultScreen> {
   String? _confirmationWarning() {
     final severity = switch (_payload) {
       final UrlPayload p => UrlHeuristics.highest(p.warnings),
-      DeepLinkPayload() || PaymentPayload() => WarningSeverity.danger,
       _ => null,
     };
     return switch (severity) {
@@ -194,102 +234,160 @@ class _PayloadResultScreenState extends ConsumerState<PayloadResultScreen> {
     };
   }
 
-  List<Widget> _actions() {
-    final copyText = switch (_payload) {
-      final WifiPayload p => p.password,
-      final PaymentPayload p => p.address,
-      _ => _payload.raw.trim(),
-    };
-    final open = switch (_payload) {
-      final UrlPayload p => ('Open in browser', p.uri, 'The link will open in your browser.'),
-      final DeepLinkPayload p => (
-        'Open app',
-        Uri.tryParse(p.raw.trim()),
-        'Another app will open and may act on this link.',
-      ),
-      final PhonePayload p => (
-        'Call',
-        Uri(scheme: 'tel', path: p.number),
-        'Your phone app will open with this number.',
-      ),
-      final SmsPayload p => (
-        'Write message',
-        Uri(scheme: 'sms', path: p.number, queryParameters: p.body == null ? null : {'body': p.body}),
-        'Your messaging app will open. Nothing is sent until you press send.',
-      ),
-      final EmailPayload p => (
-        'Write email',
-        Uri(scheme: 'mailto', path: p.address, queryParameters: {'subject': ?p.subject, 'body': ?p.body}),
-        'Your email app will open. Nothing is sent until you press send.',
-      ),
-      final GeoPayload p => (
-        'Open map',
-        Uri.parse('geo:${p.latitude},${p.longitude}'),
-        'Your maps app will open at this location.',
-      ),
+  List<Widget> _actions({
+    required String raw,
+    required String safeText,
+    required String? safeUrl,
+    required bool maskedUrl,
+  }) {
+    final webUri = switch (_payload) {
+      final UrlPayload p => UrlHeuristics.webActionUri(p.uri),
       _ => null,
     };
+    final copyText = switch (_payload) {
+      UrlPayload() when maskedUrl => safeUrl,
+      WifiPayload() => null,
+      final PaymentPayload p => Redaction.payloadText(p.address),
+      _ when safeText == Redaction.otpPreview || safeText == Redaction.hiddenLink => null,
+      _ => safeText,
+    };
+    final rawCopy = switch (_payload) {
+      WifiPayload(:final password) when password != null && password.isNotEmpty => ('Copy password', password),
+      UrlPayload(:final uri) when maskedUrl && uri.userInfo.isEmpty => ('Copy full link', raw),
+      _ => null,
+    };
+    final target = switch (_payload) {
+      UrlPayload() => webUri,
+      final DeepLinkPayload p => Uri.tryParse(p.raw.trim()),
+      final PhonePayload p => Uri(scheme: 'tel', path: p.number),
+      final SmsPayload p => Uri(scheme: 'sms', path: p.number, query: _draftQuery({'body': ?p.body})),
+      final EmailPayload p => Uri(
+        scheme: 'mailto',
+        path: p.address,
+        query: _draftQuery({'subject': ?p.subject, 'body': ?p.body}),
+      ),
+      final GeoPayload p => Uri.parse('geo:${p.latitude},${p.longitude}'),
+      _ => null,
+    };
+    final handoff = ExternalHandoff.forUri(target);
+    final version = _scanVersion;
+    final entryId = widget.result.entryId;
+    final warning = _confirmationWarning();
+    Future<void> open() async {
+      if (handoff != null) {
+        await openAfterConfirmation(
+          context,
+          handoff: handoff,
+          launcher: ref.read(externalLauncherProvider),
+          isCurrent: () => identical(_scanVersion, version),
+          warning: warning,
+        );
+      }
+    }
+
     return [
-      if (_payload case final UrlPayload url) ...[
-        GiltButton(label: 'Quick check', icon: Icons.bolt, onPressed: () => _quickCheck(url)),
-        GiltButton(label: 'Analyze in sandbox', icon: Icons.travel_explore, onPressed: () => _analyze(url)),
+      if (webUri != null) ...[
+        GiltButton(label: 'Quick check', icon: Icons.bolt, onPressed: () => _quickCheck(webUri, version, entryId)),
+        GiltButton(
+          label: 'Analyze in sandbox',
+          icon: Icons.travel_explore,
+          onPressed: () => _analyze(webUri, version, entryId),
+        ),
       ],
-      if (open != null && open.$2 != null)
+      if (handoff != null)
         if (_payload is UrlPayload)
-          EngravedButton(
-            label: open.$1,
-            icon: Icons.open_in_new,
-            onPressed: () => _confirmAndOpen(open.$1, open.$2!, open.$3),
-          )
+          EngravedButton(label: handoff.label, icon: Icons.open_in_new, onPressed: open)
         else
-          GiltButton(
-            label: open.$1,
-            icon: Icons.open_in_new,
-            onPressed: () => _confirmAndOpen(open.$1, open.$2!, open.$3),
-          ),
+          GiltButton(label: handoff.label, icon: Icons.open_in_new, onPressed: open),
       if (copyText != null && copyText.isNotEmpty)
         EngravedButton(
-          label: _payload is WifiPayload ? 'Copy password' : 'Copy',
+          label: maskedUrl ? 'Copy redacted link' : (safeText != raw ? 'Copy redacted text' : 'Copy'),
           icon: Icons.copy,
           onPressed: () => _copy(copyText),
         ),
+      if (rawCopy case (final label, final text))
+        EngravedButton(label: label, icon: Icons.copy, onPressed: () => _copyWithWarning(label, text, version)),
     ];
   }
 
-  Future<void> _confirmAndOpen(String title, Uri uri, String explanation) async {
-    final confirmed = await confirmExternalAction(
-      context,
-      title: '$title?',
-      explanation: explanation,
-      // The title names the action; the button keeps only its verb: "Open", "Call", "Write"
-      confirmLabel: title.split(' ').first,
-      warning: _confirmationWarning(),
-    );
-    if (!confirmed || !mounted) {
-      return;
+  Future<void> _toggleReveal(Object version) async {
+    if (_revealed) {
+      setState(() => _revealed = false);
+    } else if (await _confirmForScan(
+          version,
+          title: 'Reveal sensitive details?',
+          explanation: 'These details will be visible on your screen.',
+          confirmLabel: 'Reveal',
+          warning: 'Anyone who can see your screen may read this information.',
+        ) &&
+        mounted &&
+        identical(_scanVersion, version)) {
+      setState(() => _revealed = true);
     }
-    await ref.read(externalLauncherProvider).open(uri);
   }
 
+  Future<void> _copyWithWarning(String label, String text, Object version) async {
+    if (await _confirmForScan(
+          version,
+          title: '$label?',
+          explanation: 'This places the unmasked value on the system clipboard.',
+          confirmLabel: label,
+          warning: 'Other apps or synced devices may be able to read the clipboard.',
+        ) &&
+        mounted &&
+        identical(_scanVersion, version)) {
+      await _copy(text);
+    }
+  }
+
+  Future<bool> _confirmForScan(
+    Object version, {
+    required String title,
+    required String explanation,
+    required String confirmLabel,
+    required String warning,
+  }) async {
+    final route = ModalRoute.of(context);
+    if (route?.isCurrent == false || !identical(_scanVersion, version)) {
+      return false;
+    }
+    final confirmed = await confirmExternalAction(
+      context,
+      title: title,
+      explanation: explanation,
+      confirmLabel: confirmLabel,
+      warning: warning,
+    );
+    return confirmed && mounted && route?.isCurrent != false && identical(_scanVersion, version);
+  }
+
+  // Non-web handlers expect percent-encoded spaces in draft fields.
+  static String? _draftQuery(Map<String, String> fields) => fields.isEmpty
+      ? null
+      : fields.entries
+            .map((entry) => '${Uri.encodeComponent(entry.key)}=${Uri.encodeComponent(entry.value)}')
+            .join('&');
+
   /// The quick check is always user-initiated and preceded by its disclosure.
-  Future<void> _quickCheck(UrlPayload url) async {
-    if (!await ensureQuickCheckDisclosure(context, ref) || !mounted) {
+  Future<void> _quickCheck(Uri uri, Object version, String? entryId) async {
+    final destination = uri.toString();
+    if (!await ensureQuickCheckDisclosure(context, ref, destination) || !mounted || !identical(_scanVersion, version)) {
       return;
     }
     await context.push(
       AppRoutes.quickCheck,
-      extra: QuickCheckRequest(url: url.raw.trim(), scanEntryId: widget.result.entryId),
+      extra: QuickCheckRequest(url: destination, scanEntryId: entryId),
     );
   }
 
   /// Remote analysis is always user-initiated and preceded by the disclosure.
-  Future<void> _analyze(UrlPayload url) async {
-    if (!await ensureRemoteDisclosure(context, ref) || !mounted) {
+  Future<void> _analyze(Uri uri, Object version, String? entryId) async {
+    if (!await ensureRemoteDisclosure(context, ref) || !mounted || !identical(_scanVersion, version)) {
       return;
     }
     await context.push(
       AppRoutes.analysis,
-      extra: AnalysisRequest(url: url.raw.trim(), scanEntryId: widget.result.entryId),
+      extra: AnalysisRequest(url: uri.toString(), scanEntryId: entryId),
     );
   }
 
@@ -298,6 +396,44 @@ class _PayloadResultScreenState extends ConsumerState<PayloadResultScreen> {
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Copied to the clipboard')));
     }
+  }
+}
+
+/// Shows validated authority fields independently of the rest of the URL.
+class WebDestinationDetails extends StatelessWidget {
+  const new({required this.destination, super.key});
+
+  final ParsedWebUrl destination;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final host = destination.uri.host;
+    final rooted = host.endsWith('.');
+    final dnsName = rooted ? host.substring(0, host.length - 1) : host;
+    final unicodeHost = dnsName.split('.').any((label) => label.startsWith('xn--'))
+        ? assessHostname(dnsName)?.unicodeDisplay
+        : null;
+    final fields = [
+      ('Scheme', destination.uri.scheme),
+      (unicodeHost == null ? 'Hostname' : 'Hostname (ASCII)', host),
+      if (unicodeHost != null) ('Hostname (Unicode)', Redaction.webPreview('$unicodeHost${rooted ? '.' : ''}')),
+      if (destination.explicitPort case final port?) ('Port (explicit)', port.toString()),
+    ];
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      spacing: 8,
+      children: [
+        for (final (label, value) in fields)
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(label, style: theme.textTheme.labelMedium),
+              SelectableText(value, textDirection: TextDirection.ltr, style: theme.textTheme.bodyLarge),
+            ],
+          ),
+      ],
+    );
   }
 }
 

@@ -115,12 +115,14 @@ void main() {
   group('saving scans', () {
     test('stores entry, classification, heuristics, events, and snapshot', () async {
       final snapshot = await pngBytes(width: 40, height: 30);
-      final id = await t.repository.saveScan(t.scan('http://93.184.216.34/login?token=abc', snapshot: snapshot));
+      const url = 'http://93.184.216.34/login?view=summary';
+      final id = await t.repository.saveScan(t.scan(url, snapshot: snapshot));
       final row = (await t.db.query('scan_entries')).single;
       expect(row['scanned_at'], t.clock.now.millisecondsSinceEpoch);
       expect(row['payload_type'], 'url');
-      expect(row['payload_preview'], contains('token=••••••'));
-      expect(row['payload_sensitive'], 1);
+      expect(row['payload_preview'], url);
+      expect(row['payload_full'], url);
+      expect(row['payload_sensitive'], 0);
       expect(row['local_severity'], 'danger');
       expect(jsonDecode(row['classification_json']! as String), containsPair('host', '93.184.216.34'));
       expect((jsonDecode(row['local_heuristics_json']! as String) as List).length, greaterThanOrEqualTo(2));
@@ -137,7 +139,7 @@ void main() {
     });
 
     test('Wi-Fi passwords are never written to the database', () async {
-      await t.repository.saveScan(t.scan('WIFI:T:WPA;S:Cafe;P:hunter2-secret;;'));
+      await t.repository.saveScan(t.scan('WIFI:T:WPA;S:Cafe;P:hunter2-secret;;', snapshot: await pngBytes()));
       final dump = (await t.db.query('scan_entries')).toString() + (await t.db.query('scan_process_events')).toString();
       expect(dump, isNot(contains('hunter2-secret')));
       final row = (await t.db.query('scan_entries')).single;
@@ -145,20 +147,50 @@ void main() {
       expect(row['payload_preview'], 'Wi-Fi: Cafe');
       expect(
         row['payload_hash'],
-        PayloadCodec.hash(PayloadClassifier.classify('WIFI:T:WPA;S:Cafe;P:hunter2-secret;;')),
+        PayloadCodec.encode(PayloadClassifier.classify('WIFI:T:WPA;S:Cafe;P:another-fixture;;')).hash,
       );
+      expect(t.artifacts.filesOnDisk(), isEmpty);
+    });
+
+    test('omits full sensitive payloads and QR artifacts while retaining useful previews', () async {
+      const fixtures = [
+        (
+          'https://example.test/reset/fixture-path?access_token=fixture-query#password=fixture-fragment',
+          'example.test',
+        ),
+        ('otpauth://totp/Demo?secret=fixture-otp', 'Authenticator setup code hidden.'),
+        ('otpauth-migration://offline?data=fixture-migration', 'Authenticator setup code hidden.'),
+        ('See https://example.test/?token=fixture-embedded', 'See https://example.test/'),
+        (
+          'mailto:demo@example.test?body=https%3A%2F%2Fexample.test%2F%3Ftoken%3Dfixture-draft',
+          'Sensitive content hidden.',
+        ),
+      ];
+      final snapshot = await pngBytes();
+      for (final (raw, preview) in fixtures) {
+        final id = await t.repository.saveScan(t.scan(raw, snapshot: snapshot));
+        final row = (await t.db.query('scan_entries', where: 'id = ?', whereArgs: [id])).single;
+        expect(row.toString(), isNot(contains('fixture-')));
+        expect(row['payload_full'], isNull);
+        expect(row['payload_sensitive'], 1);
+        expect(row['payload_preview'], contains(preview));
+        expect((await t.repository.detail(id))!.entry.snapshotPath, isNull);
+      }
+      expect(await count('local_artifacts'), 0);
+      expect(t.artifacts.filesOnDisk(), isEmpty);
     });
 
     test('oversized payloads are capped', () async {
-      await t.repository.saveScan(t.scan('x' * 5000));
+      await t.repository.saveScan(t.scan('otpauth://totp/Demo?secret=fixture-oversized${'x' * 5000}'));
       final row = (await t.db.query('scan_entries')).single;
       expect(row['payload_full'], isNull);
       expect((row['payload_preview']! as String).length, lessThanOrEqualTo(PayloadCodec.maxPreviewLength + 1));
-      expect(row['payload_size'], 5000);
+      expect(row.toString(), isNot(contains('fixture-oversized')));
+      expect(row['payload_size'], greaterThan(5000));
     });
 
     test('control characters are neutralized in previews', () {
-      expect(PayloadCodec.preview(PayloadClassifier.classify('a\u0007b')), 'a�b');
+      expect(PayloadCodec.encode(PayloadClassifier.classify('a\u0007b')).preview, 'a�b');
     });
 
     test('a failed insert removes the already-written snapshot file', () async {
@@ -186,6 +218,69 @@ void main() {
       expect(detail.events.last.stage, ProcessStage.reportSaved);
       final copy = (await t.db.query('analysis_report_copies')).single;
       expect(copy['backend_expires_at'], DateTime.utc(2026, 11, 30, 12, 30).millisecondsSinceEpoch);
+    });
+
+    test('redacts reports, derived rows and new process events before storing them', () async {
+      final id = await t.repository.saveScan(t.scan('https://short.test/x'));
+      const sensitiveUrl = 'https://short.test/?token=fixture-report';
+      const redirect = 'https://final.test/#reset-password/fixture-hop';
+      final credentialReport = {
+        ...report,
+        'inputUrl': sensitiveUrl,
+        'finalUrl': redirect,
+        'canonicalUrlHash': 'fixture-raw-url-digest',
+        'summary': 'Page displayed fixture-report.',
+        'page': {'visibleTextSummary': 'Page displayed fixture-hop.'},
+        'screenshotUrl': 'https://example.test/artifact',
+        'redirects': [
+          {'sequence': 0, 'url': redirect, 'statusCode': 301},
+        ],
+        'indicators': [
+          {
+            'code': 'redirect_chain',
+            'message': 'Evidence contains fixture-hop.',
+            'evidence': {'note': 'Echoed fixture-nested.'},
+          },
+        ],
+        'threatIntel': {
+          'matches': [
+            {'reference': sensitiveUrl, 'authorization': 'fixture-direct', 'note': 'Echoed fixture-nested.'},
+          ],
+        },
+      };
+      await t.repository.saveReportCopy(id, credentialReport, screenshot: await pngBytes());
+      await t.repository.recordEvent(
+        id,
+        ProcessStage.quickCheckCompleted,
+        detail: {'outcome': 'failed', 'error': sensitiveUrl, 'detail': 'Echoed fixture-event.'},
+      );
+
+      for (final table in ['analysis_report_copies', 'analysis_indicators', 'redirect_hops', 'scan_process_events']) {
+        expect((await t.db.query(table)).toString(), isNot(contains('fixture-')), reason: table);
+      }
+      final detail = (await t.repository.detail(id))!;
+      expect(detail.reportCopy!.report['riskLevel'], 'high');
+      expect(detail.reportCopy!.report['inputUrl'], 'https://short.test');
+      expect(detail.reportCopy!.report['finalUrl'], 'https://final.test');
+      expect(detail.reportCopy!.report['redirects'], hasLength(1));
+      expect(detail.reportCopy!.screenshotPath, isNull);
+      expect(detail.events.last.detail?['outcome'], 'failed');
+      expect(detail.events.last.detail, {'outcome': 'failed'});
+      expect(t.artifacts.filesOnDisk(), isEmpty);
+      expect(credentialReport['inputUrl'], sensitiveUrl);
+    });
+
+    test('a sensitive owning scan keeps report images and prose out of storage', () async {
+      final id = await t.repository.saveScan(t.scan('https://short.test/x?token=fixture-owning-scan'));
+      await t.repository.saveReportCopy(id, {
+        ...report,
+        'summary': 'Page displayed fixture-owning-scan.',
+      }, screenshot: await pngBytes());
+
+      final detail = (await t.repository.detail(id))!;
+      expect(detail.reportCopy!.report['summary'], isNull);
+      expect(detail.reportCopy!.screenshotPath, isNull);
+      expect(t.artifacts.filesOnDisk(), isEmpty);
     });
 
     test('recordEvent appends to the timeline', () async {
