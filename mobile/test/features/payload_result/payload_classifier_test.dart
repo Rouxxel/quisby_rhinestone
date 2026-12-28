@@ -257,6 +257,25 @@ void main() {
     test('colon text that is not a scheme stays text', () => expectType<TextPayload>('Note: bring tickets'));
     test('empty', () => expect(expectType<UnknownPayload>('   ').reason, UnknownReason.empty));
     test('oversized', () => expect(expectType<UnknownPayload>('a' * 5000).reason, UnknownReason.oversized));
+    test('enforces the UTF-8 byte limit for multibyte QR text', () {
+      final withinLimit = '\u3042' * ((PayloadClassifier.maxUtf8Bytes - 2) ~/ 3);
+      final atLimit = '${withinLimit}AB';
+      expectType<TextPayload>(atLimit);
+      expect(expectType<UnknownPayload>('${atLimit}C').reason, UnknownReason.oversized);
+    });
+
+    test('rejects oversized whitespace before trying to interpret it as empty', () {
+      final whitespace = ' ' * (PayloadClassifier.maxLength + 1);
+      expect(PayloadClassifier.isWithinInputLimits(whitespace), isFalse);
+      expect(expectType<UnknownPayload>(whitespace).reason, UnknownReason.oversized);
+    });
+
+    test('malformed escaped fields and URI values produce a malformed result', () {
+      for (final value in ['WIFI:S:Example;malformed;', 'MECARD:malformed;', 'SMSTO:+15551234567?body=%', 'tel:%']) {
+        expect(expectType<UnknownPayload>(value).reason, UnknownReason.malformed);
+      }
+    });
+
     test('control characters', () {
       expect(expectType<UnknownPayload>('hello\u0007world').reason, UnknownReason.controlCharacters);
     });
