@@ -113,7 +113,7 @@ void main() {
       const status = 'Quick Check failed';
       final id = (await tester.runAsync(() async {
         await t.repository.saveScan(t.scan('https://untested.test/'));
-        return t.repository.saveScan(t.scan(url));
+        return await t.repository.saveScan(t.scan(url));
       }))!;
       await open(
         tester,
