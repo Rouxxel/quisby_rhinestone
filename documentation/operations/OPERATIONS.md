@@ -256,7 +256,7 @@ Operational checks:
 - dead browser processes absent
 - queue failure/dead-letter entries reviewed
 
-A periodic audit should compare object-store age distribution with retention policy.
+Audit Redis report and screenshot key TTLs against the configured retention. The current deployment stores both in Redis. See [ephemeral state and artifact deployment](DEPLOYMENT.md#9-ephemeral-state-and-artifact-deployment).
 
 ---
 

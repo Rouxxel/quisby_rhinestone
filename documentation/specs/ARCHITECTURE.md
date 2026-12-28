@@ -47,6 +47,6 @@ data/
 
 Coordinate changes to `backend/main.py`, the analyses router and models, the backend Compose configuration, and the mobile app entry point, route registry, provider wiring, and database schema. The backend catalog at `backend/src/core_specs/catalog/indicator_catalog.json` and the mobile asset at `mobile/assets/catalog/indicator_catalog.json` must stay in sync.
 
-### Planned Quick Check hostname analysis
+### Quick Check hostname analysis
 
-The [lookalike-domain delta](PRD.md#delta-lookalike-domains-in-quick-check) adds a side-effect-free classifier under `mobile/lib/features/quick_check/`. It produces display and evidence data from hostnames. The existing normalization, DNS checks, and redirect rules determine what can be fetched. Quick Check assesses the original hostname before connecting and records optional evidence for observed redirect hops. The consent and result screens consume that evidence, and saved reports can omit it. Coordinate the Quick Check service, controller, consent callers, and report screen. The remote analysis service keeps its existing indicator contract and catalog.
+The [lookalike-domain requirements](PRD.md#delta-lookalike-domains-in-quick-check) are implemented under `mobile/lib/features/quick_check/`. The side-effect-free classifier examines the normalized hostname before connecting and examines the hostnames of observed redirect hops. The consent screen uses the original finding and the results attribute findings to their source. The URL policy still determines which addresses may be fetched. Older saved reports can omit hostname evidence. The remote sandbox keeps its own indicator contract and catalog.

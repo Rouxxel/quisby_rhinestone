@@ -1,44 +1,29 @@
 # Quisby-Rhinestone Privacy Policy (draft for review)
 
 > **Status: draft, not yet reviewed or published.** Derived from
-> [PRIVACY.md](PRIVACY.md) §14 and the implemented behavior verified in Phase 12.
+> [PRIVACY.md](PRIVACY.md) and the current app behavior documented there.
 > Must be reviewed before any public release; placeholders in [brackets] need final values.
 
 *Last updated: [date]*
 
 ## The short version
 
-Quisby-Rhinestone reads QR codes on your device and never acts on them automatically.
-You choose what happens next — always. Scanning works without an account, without
-advertising, and without analytics. If you ask for a remote safety analysis of a web link,
-only that link is sent to the analysis service, where it is opened inside a disposable
-browser environment and then discarded on a short timer.
+Quisby-Rhinestone reads QR codes on your device. Scanning works without an account, advertising, or analytics. You decide whether to check a link, send it to a configured analysis service, or hand it to another app.
 
 ## What stays on your device
 
 - Everything you scan is decoded and classified **on your device**. Scanning a code does
   not open links, join networks, send messages, or take any other action by itself.
-- Your scan history, saved report copies, and QR snapshots are stored in a local database
-  on your device. How much is kept is governed by **your** retention settings.
-- You can inspect exactly how much storage the app uses and delete individual entries,
-  whole categories, or everything — at any time, from the Data & Storage screen.
-- Wi-Fi passwords are never saved at all: they are shown once so you can use them, and
-  then forgotten. They cannot appear in history, backups, or exports because they are
-  never written down.
-- Local app data is excluded from cloud backups and device-to-device transfer where the
-  platform allows it (Android backup rules are configured accordingly).
+- When saving is enabled, the app stores History and report metadata in a local database. Eligible QR images and page screenshots are stored as separate files. The default retention is 30 days. You can turn saving off for future scans or delete existing entries and files using History and Data & Storage.
+- Passwords and recognized credentials start masked. New sensitive entries omit raw content and QR images. Older saved entries can still contain private data. Revealing a password makes it visible on screen. Copying an eligible credential from a live scan asks for separate permission before placing it on the system clipboard.
+- Android's backup rules allow only the shared preferences backup domain. On iOS the app marks its scan-storage directories as eligible for backup exclusion. See the [platform backup details](PRIVACY.md#46-platform-backups).
 
-## What leaves your device — and when
+## What leaves your device and when
 
-The app transmits data in exactly one situation: **you explicitly ask for a remote
-analysis of a web link.** In that case:
-
-- **Only the URL** is sent to the analysis service. No other scan content, no device
-  identifiers, no history, no account information (there are no accounts).
-- Non-web payloads — Wi-Fi details, contact cards, phone numbers, messages, calendar
-  entries — are interpreted locally and are **never** sent for remote analysis.
-- If you share an export (see below), the exported file goes wherever you choose to send
-  it. The app itself never uploads anything.
+- **Quick Check** contacts the destination directly, so the website sees your IP address. If you set up an optional URLhaus key, abuse.ch receives the hostnames checked and your key.
+- **Sandbox analysis** sends the web URL to the configured analysis service when you choose that option. The service opens it from a remote browser. The app explains each type of analysis before you first use it.
+- **External actions** show the destination before handing it to your browser or another supported app. Other apps may use the information you hand them.
+- **Exports** go to the app or service you choose in the system share sheet.
 
 ## What the analysis service does with a URL
 
@@ -54,38 +39,30 @@ When you request an analysis, the service:
 5. Deletes the browser workspace, profile, and any downloaded content when the analysis
    finishes. Nothing the page tries to save persists.
 
-To assess the link, the service checks it against threat-intelligence blocklists
-(including URLhaus by abuse.ch). This lookup shares the URL's hostname in hashed or
-lookup form with those providers — it does not include any information about you.
+If the service is configured for URLhaus, it sends the hostname to abuse.ch and compares the returned entries with the analyzed URL. See the [list of integrated providers](PRIVACY.md#integrated-providers).
 
 The service does not use analytics, advertising trackers, or behavioral profiling, and
 its access logs do not record the URLs being analyzed.
 
 ## Exports
 
-You can export your local data as CSV files inside a ZIP archive. Exports are always
-initiated by you. The default export is **redacted** — it contains types, verdicts,
-timestamps, and hashes rather than raw scan content. A complete export is available but
-requires confirming an additional warning. Once you share an export through your device's
-sharing options, the file is governed by the provider you send it to and the security of
-your own accounts.
+You can export your local data as CSV tables in a ZIP archive. The default redacted export includes items such as types, verdicts, timestamps, and web origins. A complete export may include retained content and older private data. Adding QR images or page screenshots requires you to select those options. The app asks for confirmation before creating a complete export or one with images. The recipient controls the copy you share.
 
 ## What the app does not do
 
 - No accounts, no sign-in, no advertising, no behavioral analytics or tracking SDKs.
 - No automatic actions: scanning never opens, calls, joins, or sends anything by itself.
-- No selling or sharing of scan contents with data brokers — there is nothing to sell,
-  because scan contents do not leave your device except as described above.
+- No selling or sharing of scan contents with data brokers.
 
 ## Data retention summary
 
 | Data | Where | Retention |
 |---|---|---|
 | Scan history and report copies | Your device | Governed by your settings; deletable at any time |
-| Wi-Fi passwords | Nowhere | Never stored |
+| Wi-Fi passwords from new scans | Live result | Omitted from the local archive. Explicitly copying a password places it on the system clipboard |
 | Analysis reports and screenshots | Analysis service | Minutes (automatic expiry), then unrecoverable |
 | Browser workspaces and downloads | Analysis service | Deleted when each analysis finishes |
-| Exported ZIP files | Your device (temporary) | Deleted after sharing completes |
+| Exported ZIP files | Your device (temporary) and your chosen recipient | The app attempts to delete its temporary copy when sharing returns |
 
 ## Changes to this policy
 

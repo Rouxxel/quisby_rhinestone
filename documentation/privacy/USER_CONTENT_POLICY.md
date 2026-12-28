@@ -99,7 +99,7 @@ Policy position:
 - they are generated temporarily for private inspection
 - they should expire automatically
 - they must not be used to train models or populate public galleries without separate review and consent
-- screenshot sharing, if ever added, must warn users that sensitive or third-party content may be visible
+- Page screenshots and QR images are off by default in exports. Selecting either shows a warning that the images may disclose private information, and requires confirmation before creating the ZIP. See the [export rules](PRIVACY.md#data-export-and-sharing).
 
 ---
 

@@ -6,7 +6,7 @@ The [Quisby Rhinestone product requirements](../product/PRD.md) are maintained u
 
 ### 1. Problem & Goal
 
-Quick Check currently counts the presence of Punycode as a risk signal. Give users specific, on-device evidence of hostname resemblance, starting with Latin and Cyrillic.
+Quick Check now provides on-device hostname evidence for Latin and Cyrillic resemblance. These requirements describe the shipped hostname feature. See the [product flow](../product/PRD.md#74-on-device-quick-check) for other Quick Check behavior.
 
 ### 2. Core User Flows & Features
 

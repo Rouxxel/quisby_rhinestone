@@ -194,7 +194,9 @@ Requirements:
 | P0 | Warn before exposing or copying sensitive Wi-Fi passwords, tokens, or credentials. |
 | P0 | Never invoke URI schemes directly as a side effect of classification. |
 | P1 | Provide type-specific explanations, such as what a Wi-Fi QR payload would configure. |
-| P1 | Normalize URLs for analysis while preserving the original payload for display. |
+| P1 | Validate URL authority before enabling actions. Display the destination separately and redact the raw preview where needed. |
+
+Camera and gallery input use the same limits of 4,096 UTF-16 code units and 8,192 UTF-8 bytes. Oversized QR text produces a scanner message without opening a result, writing History, or saving a snapshot.
 
 ### 7.3 Local URL pre-checks
 
@@ -206,13 +208,21 @@ Before remote analysis, the mobile app should perform lightweight local checks:
 | P0 | Identify obvious risk characteristics such as IP-literal hosts, unusual ports, credentials embedded in the URL, excessive obfuscation, or malformed hostnames. |
 | P1 | Detect punycode/internationalized domains and display both normalized and Unicode representations where relevant. |
 | P1 | Detect common URL-shortener patterns and explain that the real destination is hidden. |
-| P1 | Warn when a scanned payload visually resembles one service but points to an unrelated domain. |
+| P1 | Show hostname resemblance evidence without inferring a brand or a legitimate destination. |
 
-These checks are indicative only and must not be represented as a complete security decision.
+The URL result separates scheme, validated hostname, and an explicit port from the preview. It makes hidden characters visible and shows validated Unicode and ASCII hostname forms where available. Ambiguous or malformed authorities stay inert. Embedded user information disables link opening and both analysis actions.
 
-### 7.4 Remote URL analysis
+### 7.4 On-device Quick Check
 
-For HTTP and HTTPS URLs, the app may submit the URL to the analysis backend.
+Choosing Quick Check fetches the permitted web document directly from the device. The first-use disclosure explains that the website sees the IP address of the device's connection. A Latin–Cyrillic mixed-script lookalike warning requires confirmation even after that disclosure has been accepted. Declining leaves the destination untouched. The result attributes available hostname evidence to the scanned URL or an observed redirect. A mixed-script lookalike contributes risk once per report. Whole-label Cyrillic resemblance is informational, and internationalized spelling alone contributes no risk in Quick Check. See the [hostname requirements](../specs/PRD.md#delta-lookalike-domains-in-quick-check).
+
+The static client does not run JavaScript, render the page, or load subresources. **No major warning signs** requires usable HTML from a successful, complete response. Skipped or failed optional reputation lookup leaves that verdict at low confidence. Confidence is capped at medium. Incomplete evidence gives **Unknown** when no stronger findings justify **Suspicious** or **High risk**. Refused, unreachable, and timed-out checks show their failure and any available hostname evidence. Users can retry a failed check.
+
+The fetcher checks the original target and every followed redirect against network policy. Its defaults are up to ten hops, a 768 KiB response body cap, and a 45-second total fetch deadline. Connection setup, response headers, and each wait for a body chunk are each capped at ten seconds within that deadline. TLS and optional reputation work each have separate eight-second budgets. The controller applies five seconds for setup and 65 seconds for inspection, so the UI can exit stalled checks. A saved scan shows a failure in History if its latest completed Quick Check failed and it has no stored verdict. **No verdict yet** includes those entries.
+
+#### Remote URL analysis
+
+Sandbox analysis is available only when the app is built with an explicit `API_BASE_URL`. Without it, eligible scan and History results and completed Quick Check reports show **Sandbox unavailable**. With a configured endpoint, choosing sandbox analysis displays a separate first-use disclosure before submitting only the URL. The progress state begins after the service accepts a job.
 
 The backend should return:
 
@@ -292,7 +302,7 @@ Requirements:
 | P0 | Include concise reasons for the result. |
 | P0 | Avoid absolute claims such as "safe" or "virus-free." |
 | P0 | Provide an explicit external-open action separated from the scan flow. |
-| P0 | Add an additional confirmation when opening high-risk or suspicious destinations externally. |
+| P0 | Show action-specific and risk warnings alongside the exact destination in the external handoff confirmation. |
 | P1 | Provide technical details in collapsible sections. |
 | P1 | Explain the limits of automated analysis. |
 
@@ -329,7 +339,7 @@ Priority:
 |---|---|
 | P0 | Display non-URL payloads in a type-specific result screen. |
 | P0 | Require explicit confirmation before any external action. |
-| P0 | Clearly explain sensitive actions such as joining Wi-Fi, calling a number, opening a payment app, or pre-filling a message. |
+| P0 | Explain which app receives the destination and what it may do. Unknown schemes, dialer service codes, Wi-Fi, and payment payloads stay inert. |
 | P1 | Redact secrets such as Wi-Fi passwords by default, with a deliberate reveal action. |
 | P1 | Warn when a contact, event, or configuration payload contains unexpected embedded URLs. |
 
@@ -354,7 +364,7 @@ Local persistence is a product feature, but it must remain local-only and user-c
 | P1 | Allow the user to disable history or switch into a session-only mode. |
 | P2 | Provide optional export of non-sensitive history data after explicit user confirmation. |
 
-Recommended initial default: enable local persistence for basic scan-history entries and report summaries, retain them for 30 days, and cache screenshots/artifacts up to an initial 50 MB cap. Users can change retention, disable persistence, or delete data at any time. The first-run/settings copy must make this behavior visible rather than hiding it.
+Local saving defaults to 30 days of history and a 50 MB artifact cap. Users can change retention, disable saving for new scans, or delete existing data. Sensitive entries keep redacted metadata, and older records remain readable with masked previews. See the [local data model](../architecture/DATA_MODEL.md#7-mobile-local-persistence-model).
 
 ---
 
@@ -421,33 +431,15 @@ Camera behavior must be implemented and tested on real devices, not only emulato
 
 ### 9.1 Scan and inspect a URL
 
-1. User opens the app.
-2. Camera scanner starts after permission is granted.
-3. User points the camera at a QR code.
-4. App decodes and freezes the result.
-5. App classifies the payload as a URL.
-6. App displays the raw or normalized URL and initial local observations.
-7. User chooses **Analyze remotely**.
-8. App submits the URL to the backend.
-9. App shows queued/running progress.
-10. Backend returns a report.
-11. App displays risk level, explanation, final URL, screenshot, redirect summary, and technical details.
-12. User chooses one of:
-    - Close report
-    - Copy URL
-    - Open externally
-    - Retry analysis
-13. If the result is suspicious or high risk, opening externally requires an additional warning confirmation.
+1. Scan a QR code using the camera or pick an image. The app classifies the result on the device.
+2. Inspect the destination and any local warnings. Recognized credentials start masked, and ordinary copy uses the redacted link. Copying the full link or a Wi-Fi password from a live result requires separate confirmation of the system clipboard risk.
+3. Choose **Quick check** for a direct static inspection, **Analyze in sandbox** when configured, or **Open in browser** for a confirmed external handoff. Dismissing a confirmation or replacing the scan leaves the pending action unperformed.
+4. Review the resulting evidence or failure. If history is enabled, return to the saved entry to inspect its historical result.
 
 ### 9.2 Scan a Wi-Fi payload
 
-1. User scans the code.
-2. App identifies it as Wi-Fi configuration.
-3. App displays network name and security type.
-4. Password is hidden by default.
-5. App warns that joining a network can expose traffic to that network operator.
-6. User can copy details or use the platform-approved network flow if implemented.
-7. No network join occurs without explicit confirmation.
+1. Scan a Wi-Fi code to see its network name and security type. The password starts masked.
+2. Choose **Reveal** to display the password, or choose **Copy password** and confirm the clipboard warning. The user can enter the details in system settings.
 
 ### 9.3 Scan a phone, SMS, payment, or deep-link payload
 
@@ -455,14 +447,13 @@ Camera behavior must be implemented and tested on real devices, not only emulato
 2. App identifies the represented action.
 3. App explains what would happen if the action is invoked.
 4. User may copy the content or explicitly invoke the platform action where appropriate.
-5. High-risk actions receive additional warnings.
+5. The handoff confirmation shows any relevant warnings. Payment payloads can be copied where supported and stay inert.
 
 ### 9.4 Offline scan
 
 1. User scans a code without connectivity.
 2. Local classification and local risk observations still work.
-3. Remote analysis is unavailable.
-4. App clearly states that the URL has not been inspected remotely.
+3. Network-dependent checks report failure if requested. A standalone build also shows **Sandbox unavailable** without trying to submit the URL.
 
 ---
 
@@ -600,36 +591,6 @@ iOS and Android camera behavior, permissions, external-open flows, and backgroun
 
 ---
 
-## Post-implementation addendum: data export (implemented in Phase 10)
+## Data export
 
-The MVP shipped with a user-controlled data export, aligned with the portability principle:
-
-- **Export screen** at Settings → Export: produces a ZIP containing `manifest.json` plus
-  CSV tables of scan entries, report copies, indicators, redirect hops, process events, and
-  artifact references; QR snapshots and screenshots optionally included.
-- **Two profiles:** *redacted* (default - types, verdicts, timestamps, hashes only) and
-  *complete* (full payloads and classification detail, gated behind an explicit extra
-  warning). Wi-Fi passwords are never in either profile because they are never stored.
-- **CSV safety:** RFC 4180 encoding, UTF-8, ISO 8601 UTC timestamps, formula-injection
-  escaping on spreadsheet-dangerous leading characters.
-- **Sharing:** the ZIP is handed to the operating system share sheet; the app does not
-  upload anything itself. UI copy explains that once shared, the file is governed by the
-  receiving provider and the user's account security. Every export is recorded in the local
-  `export_jobs` table.
-- **Deferred:** direct Google Drive upload (the share sheet already reaches Drive).
-
-### Core user journey
-
-```mermaid
-flowchart TD
-    A[Point camera at QR code] --> B[Payload classified on-device]
-    B --> C{Risky or URL?}
-    C -->|safe non-URL| D[Result screen - user chooses action manually]
-    C -->|URL| E[Preview with redacted sensitive parts]
-    E --> F{User chooses}
-    F -->|open anyway| G[Confirmation - system browser]
-    F -->|analyze| H[Backend analysis with progress timeline]
-    H --> I[Report screen - verdict indicators screenshot]
-    I --> J[Saved to local history]
-    F -->|dismiss| K[Nothing leaves the device]
-```
+**Settings → Export** creates a ZIP of CSV files and a manifest. The default **Redacted** profile includes metadata and URL origins. **Complete** includes retained content and requires confirmation. QR snapshots and page screenshots are independent, off-by-default options. The confirmation identifies the profile, date range, and selected image types before export. Sharing uses the system share sheet. See the [archive fields and privacy behavior](../privacy/PRIVACY.md#data-export-and-sharing).

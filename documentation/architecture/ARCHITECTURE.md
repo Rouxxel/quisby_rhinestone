@@ -80,10 +80,10 @@ The mobile client is responsible for:
 
 - Camera access and QR detection
 - Payload decoding and local classification
-- Displaying raw and interpreted payload information
-- Local static URL heuristics
-- User consent before every external action
-- Communication with the backend analysis API
+- Displaying interpreted payloads with sensitive values masked
+- Offline URL heuristics and user-initiated on-device Quick Check
+- Confirmation of external handoffs
+- Communication with a backend analysis API when configured
 - Polling or otherwise retrieving analysis status/results
 - Rendering reports and screenshots safely
 - Local-only scan history and report persistence using SQLite
@@ -99,49 +99,9 @@ The mobile client is not responsible for:
 - Downloading target files
 - Deeply crawling websites
 
-### 3.2 Recommended module structure
+### 3.2 Mobile module structure
 
-```text
-lib/
-├── main.dart
-├── app/
-│   ├── app.dart
-│   ├── theme.dart
-│   └── router.dart
-├── core/
-│   ├── api/
-│   │   ├── analysis_api_client.dart
-│   │   └── api_exception.dart
-│   ├── models/
-│   │   ├── qr_payload.dart
-│   │   ├── analysis_job.dart
-│   │   └── analysis_report.dart
-│   ├── privacy/
-│   └── utils/
-├── features/
-│   ├── scanner/
-│   │   ├── scanner_screen.dart
-│   │   └── scanner_controller.dart
-│   ├── payload_result/
-│   │   ├── payload_result_screen.dart
-│   │   └── payload_classifier.dart
-│   ├── analysis/
-│   │   ├── analysis_progress_screen.dart
-│   │   ├── analysis_report_screen.dart
-│   │   └── analysis_controller.dart
-│   ├── history/
-│   │   ├── history_screen.dart
-│   │   ├── history_controller.dart
-│   │   └── scan_history_repository.dart
-│   ├── storage_management/
-│   │   ├── data_storage_screen.dart
-│   │   ├── storage_usage_service.dart
-│   │   └── local_data_deletion_service.dart
-│   └── settings/
-└── l10n/                         # when localization is added
-```
-
-This structure can remain simple for the MVP but prevents all product logic from accumulating in one widget file.
+See the [checkout directory map](../specs/ARCHITECTURE.md#1-directory--file-map) for the current layout. The scanner, payload result, Quick Check, and remote analysis each have feature modules under `mobile/lib/features/`. The SQLite schema and archive services live under `mobile/lib/data/`.
 
 ### 3.3 Payload classification pipeline
 
@@ -149,7 +109,8 @@ Classification should occur entirely on-device:
 
 ```mermaid
 flowchart TD
-    R[Raw QR string] --> T[Trim and control-character inspection]
+    R[Raw QR string] --> B[Bound input size]
+    B --> T[Trim and control-character inspection]
     T --> P{Known-format parsers}
     P --> U[HTTP/HTTPS URL]
     P --> W[WIFI:]
@@ -181,19 +142,18 @@ Classification must be side-effect free. Parsing a URI must not invoke it.
 ### 3.4 Mobile security controls
 
 - Never call platform URL/opening APIs automatically.
-- Require explicit user action for external opens.
-- Require an additional warning for suspicious/high-risk results.
-- Use HTTPS only for backend communication.
+- Confirm the canonical destination before every external open. Risky destinations add warning copy in that confirmation.
+- Require an explicitly configured API origin for sandbox analysis. Production origins use HTTPS. Local plain HTTP is limited to development builds and local hosts.
 - Do not log full sensitive payloads in production builds.
 - Store scan history and report copies only locally; no cloud synchronization is part of the target product.
 - Redact Wi-Fi passwords and token-like secrets by default.
 - Deletion flows must remove both SQLite rows and associated screenshot/artifact files.
 - Local data usage must be measurable and visible to the user.
-- Prefer platform secure storage only if future secrets or tokens are necessary.
+- The optional URLhaus key is stored in local preferences. See the [backup policy](../privacy/PRIVACY.md#46-platform-backups) for archive and preference handling.
 
 ### 3.5 API communication model
 
-The mobile app should use a small API client abstraction rather than scattering HTTP logic across widgets.
+An omitted `API_BASE_URL` runs the app in standalone mode. Scanning, Quick Check, History, and permitted external handoffs remain available. When the user requests sandbox analysis in a configured build, the [REST transport](../../mobile/lib/features/analysis/analysis_transport.dart) submits the URL after consent and the UI shows job progress only after acceptance.
 
 Recommended flow:
 
@@ -208,7 +168,7 @@ GET /api/v1/analyses/{id}/screenshot
     → retrieve screenshot separately if not embedded in report response
 ```
 
-Polling is sufficient for the MVP. Server-sent events or WebSockets can be considered later but are not necessary.
+Quick Check uses the [on-device fetcher](../../mobile/lib/features/quick_check/static_fetcher.dart). It applies URL and DNS policy to the original URL and redirects, retrieves a bounded document, and extracts static evidence without rendering page content. See [Quick Check hostname evidence](../specs/ARCHITECTURE.md#quick-check-hostname-analysis) and [its verdict and failure behavior](../product/PRD.md#74-on-device-quick-check).
 
 ---
 
@@ -941,7 +901,7 @@ Alert on:
 
 - No automatic action on scan
 - Explicit confirmation for external actions
-- HTTPS-only API communication
+- Explicit sandbox origin, with HTTPS required outside local development
 - secrets redaction
 - local-only history controls
 
@@ -1012,28 +972,13 @@ Both sides are already structured for the addition:
   `analysisTransportProvider` without touching controllers, persistence, or screens.
 
 Message shapes, authentication/rate-limit considerations, and reconnection behavior are
-specified in [API_SPEC — Future WebSocket transport](API_SPEC.md).
+specified in [API_SPEC — Future WebSocket transport](API_SPEC.md#future-websocket-transport-not-implemented).
 
 
 ## 19. Two-tier analysis architecture (implemented)
 
-Since [ADR-0011](decisions/ADR-0011-two-tier-analysis-on-device-quick-check.md), analysis has
-two tiers that share one evidence model:
+[ADR-0011](decisions/ADR-0011-two-tier-analysis-on-device-quick-check.md) records the decision to use an on-device static check before optional remote analysis.
 
-**Tier 1 — on-device static quick-check** (`mobile/lib/features/quick_check/`). A plain HTTP client follows
-the redirect chain and captures what a non-executing inspection can see: redirect behavior, TLS certificate
-evidence, response headers, cookies, and the raw HTML document, which is inspected textually — never parsed
-into a live DOM, never rendered, never executed, and no subresource is ever fetched. The SSRF destination
-policy is a line-for-line Dart port of the backend's `url_policy.py` and is enforced before every
-connection including every redirect hop; parity is enforced by mirroring the backend test corpus in
-`test/features/quick_check/url_policy_test.dart`. Threat-intelligence lookups reuse the backend's privacy
-shape: only hostnames leave the device, exact-link matching is local.
+**Quick Check** collects redirect, certificate, response header, and static HTML evidence. The [destination policy tests](../../mobile/test/features/quick_check/url_policy_test.dart) cover URL and DNS checks before connections. Its report carries `tier: static_quick_check` and `staticInspection: true`, and can carry optional hostname findings. Local History, timeline, and export use the same archive as the sandbox tier. Quick Check has its own evidence-dependent confidence and hostname scoring. See the [verdict rules](../product/PRD.md#74-on-device-quick-check).
 
-**Tier 2 — remote sandbox analysis.** Unchanged: full behavioral evidence and a screenshot.
-
-Both tiers produce reports in the same JSON shape (the quick-check adds `tier: static_quick_check` and
-`staticInspection: true`), so verdict caching, history, timelines, and export treat them uniformly. Risk
-scoring is the same deterministic algorithm ported to Dart, with one structural difference: confidence can
-never exceed medium in the static tier, because there is no screenshot and no behavioral evidence, and
-pages can serve benign content to non-browser clients. The UI labels every quick-check report with this
-limitation.
+**Remote sandbox** collects browser behavior and a screenshot when available. A configured build can offer the sandbox from a completed Quick Check or directly from the scanned or saved URL.

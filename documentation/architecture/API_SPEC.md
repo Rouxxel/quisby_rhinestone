@@ -475,7 +475,7 @@ The server remains responsible for actual job timeout enforcement.
 
 ### 6.1 Client-side retention after backend expiration
 
-`expiresAt` describes backend availability only. A mobile client may retain a user-controlled local report copy or screenshot after backend expiration according to the app's local persistence settings. Such a copy must be represented as historical evidence captured at analysis time, not as a live or continuously validated assessment. Local copies remain governed by the mobile Data & Storage deletion/retention controls.
+`expiresAt` describes backend availability only. A mobile client may retain a local report copy or eligible screenshot after backend expiration according to its persistence settings. Sensitive report copies use minimized evidence and omit screenshots. See the [implemented local persistence rules](DATA_MODEL.md#71-localscanhistoryentry). Such a copy must be represented as historical evidence captured at analysis time, not as a live or continuously validated assessment. Local copies remain governed by the mobile Data & Storage deletion/retention controls.
 
 ---
 

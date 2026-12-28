@@ -133,13 +133,16 @@ Users should be able to:
 
 ### 4.4 Sensitive entries
 
-Wi-Fi passwords, tokens, credentials, and similarly sensitive content should be redacted by default even inside history. Revealing or copying them should require deliberate user action. For especially sensitive non-URL payloads, the app should prefer storing redacted previews rather than complete secrets.
+Wi-Fi passwords, authenticator setup data, and recognized URL credentials start masked. Eligible live details require deliberate reveal. Copying a Wi-Fi password or full eligible link is a separate confirmed action that warns about access through the system clipboard, including by other apps or synced devices. History uses masked previews and omits sensitive QR images. New sensitive entries and reports use the [minimized archive format](../architecture/DATA_MODEL.md#71-localscanhistoryentry). Older data may still exist on-device until it is explicitly deleted or expires.
 
 ### 4.5 Local deletion expectations
 
 Deleting history must also remove associated local report copies and artifact files. Bulk deletion should account for SQLite vacuuming so reclaimed storage becomes visible. Deletion should be understandable to a normal user, but documentation should avoid claiming forensic secure erasure because SQLite and mobile flash storage do not guarantee that deleted bytes are unrecoverable.
 
-Platform backup behavior is part of the privacy posture. Sensitive scan-history databases and report artifacts should be excluded from operating-system cloud backups where platform controls permit.
+### 4.6 Platform backups
+
+- **Android.** The [legacy rules](../../mobile/android/app/src/main/res/xml/backup_rules.xml) and [Android 12+ cloud and device-transfer rules](../../mobile/android/app/src/main/res/xml/data_extraction_rules.xml) allow only the `sharedpref` domain. The allowlist excludes scan databases, sidecars, QR and report images, export files, caches, and DataStore files. On the Android 14/API 34 emulator, LocalTransport restored a synthetic SharedPreferences value after reinstall without restoring the scan database or nine synthetic files representing other data classes. This exercised the emulator transport. Google cloud backup, device-to-device transfer, and physical devices running Android 11 or earlier remain unverified. [F-08 evidence](https://github.com/Rouxxel/quisby_rhinestone/pull/29) · [Android Auto Backup](https://developer.android.com/identity/data/autobackup)
+- **iOS.** The [native method channel](../../mobile/ios/Runner/AppDelegate.swift) sets the Foundation backup-exclusion resource value on the app-private scan storage root and its database, artifact, and export directories. Apple describes this value as guidance to the backup system. Evidence consists of Swift inspection and a mocked Flutter method-channel test. Native iOS backup and restore remain unverified. [Apple backup guidance](https://developer.apple.com/documentation/foundation/optimizing-your-app-s-data-for-icloud-backup)
 
 ---
 
@@ -262,7 +265,7 @@ Use the earliest relevant lifecycle transition (such as Flutter's `inactive` on 
 | Android `FLAG_SECURE` | Suppresses window screenshots and display on non-secure outputs, which can remove the app from screen sharing used for support or accessibility. Android documents inconsistent coverage on older devices. The flag does not implement reveal-state reset or remove semantics. Consider a window restriction only for a verified requirement, with device and assistive testing. [Android secure activity guidance](https://developer.android.com/security/fraud-prevention/activities) |
 | iOS scene cover and capture state | The scene cover protects the app-switcher snapshot when installed in time. Capture state can drive hiding during supported recording or mirroring sessions. The user screenshot notification arrives after capture. Treat active-sharing responses as separate product behavior and validate them on supported iOS versions. [Apple screen-sharing guidance](https://developer.apple.com/documentation/swiftui/protecting-sensitive-content-when-screen-sharing), [Apple screenshot notification](https://developer.apple.com/documentation/uikit/uiapplication/userdidtakescreenshotnotification) |
 
-The proposed default leaves foreground screenshots and sharing available. Product decisions for follow-up are whether to add a stricter mode that can interrupt supported screen sharing, and whether to hide ordinary scan snapshots from task previews too. Even a code classified as ordinary can carry private text, and capture controls cannot retract a saved image or prevent photography of the display.
+The remasking and native capture controls above are recommendations. The shipped app masks on entry and allows a deliberate reveal that can remain visible in screenshots and task previews. Product decisions for follow-up are whether to add a stricter mode that can interrupt supported screen sharing, and whether to hide ordinary scan snapshots from task previews too. Even a code classified as ordinary can carry private text, and capture controls cannot retract a saved image or prevent photography of the display.
 
 ---
 
@@ -372,7 +375,7 @@ Future features requiring renewed privacy review include:
 
 This is not final legal copy, but represents the intended product posture:
 
-> Safe QR Scanner reads QR codes locally on your device. Scanning never opens or activates content automatically. If you choose remote analysis for a web link, the link is sent to our analysis service and opened in a disposable remote browser environment. We use that environment to produce a temporary safety report and screenshot. We do not need an account for basic scanning, do not use scan contents for advertising, and keep backend analysis artifacts only for a short temporary period. Scan history and report copies remain on your device according to your settings, where you can inspect storage usage and delete them. Non-web payloads such as Wi-Fi details, contact cards, and messages are interpreted locally and are not sent for remote analysis by default.
+See the [draft privacy policy](PRIVACY_POLICY_DRAFT.md) for the user-facing summary and the disclosures for each action.
 
 ---
 
@@ -399,49 +402,29 @@ Before beta or production use:
 
 ---
 
-## Addendum: data export privacy posture (implemented in Phase 10)
+## Data export and sharing
 
-- Exports are **user-initiated only**; nothing is uploaded by the app itself.
-- The default **redacted** profile excludes raw scan content and classification detail;
-  the **complete** profile requires an extra explicit warning dialog.
-- Wi-Fi passwords cannot appear in any export because they are never persisted.
-- CSV cells are escaped against spreadsheet formula injection (`=`, `+`, `-`, `@`, tab, CR
-  are prefixed with an apostrophe) so an exported report cannot weaponize the user's own
-  spreadsheet application.
-- Temporary export files are deleted from the app's temp directory as soon as the system
-  share sheet closes. Once shared, the file is governed by the receiving provider and the
-  user's account security - this is stated in the export screen itself.
-- A future direct Google Drive upload would use OAuth sign-in; no third-party account
-  integration exists today, and no OAuth tokens are stored anywhere.
+- **Redacted** is the default text-only profile. The ZIP includes `manifest.json` and six CSV tables for scans, report copies, indicators, redirect hops, process events, and artifacts. Redacted tables keep metadata such as timestamps, payload types, verdicts, and confidence. Web addresses are reduced to origins. Raw scan contents, free-text report and event details, stored hashes, and legacy filenames are omitted or blanked.
+- **Complete** can include older private data, retained payloads, report details, hashes, and filenames. Both profiles have independent opt-ins for QR images (including saved full frames) and page images (including thumbnails). Redacted exports use archive-local names for included images. A complete export or any export with images requires confirmation showing the profile, date range, and selected image types before creating the archive. The warning explains that images can contain readable codes or private information.
+- CSV uses UTF-8 and UTC timestamps. Spreadsheet formula prefixes (`=`, `+`, `-`, `@`, tab, and carriage return) are escaped. Export jobs are recorded locally. The app gives the temporary ZIP to the system share sheet and attempts cleanup when sharing returns, including cancellation. The receiving app or provider controls the copy it receives.
 
 ## End-to-end data flow
 
 ```mermaid
 flowchart TD
-    QR[QR code in the physical world] --> CAM[Camera frame - decoded on-device - discarded]
-    CAM --> PAYLOAD[Payload parsed on-device]
-    PAYLOAD --> LOCAL[(Local SQLite - redacted by default - user-controlled retention)]
-    PAYLOAD -->|only for URLs - user-initiated| API[Backend API - validated]
-    API --> REDIS[(Redis - UUID keys - TTL-bound - no URLs in key names)]
-    REDIS --> WORKER[Sandboxed worker - disposable browser]
-    WORKER -->|verdict indicators screenshot| REDIS
-    REDIS -->|polled by user| APP[Report rendered - copy stored locally if user keeps it]
-    WORKER -.->|artifacts destroyed with container| GONE[No server persistence beyond TTL]
+    QR[Camera or selected image] --> PAYLOAD[QR decoded and classified on-device]
+    PAYLOAD -->|if saving is enabled| LOCAL[(Local SQLite and eligible image files)]
+    PAYLOAD -->|after choosing Quick Check| SITE[Destination site receives a direct document request]
+    PAYLOAD -->|configured sandbox after consent| API[Analysis API receives the URL]
+    API --> WORKER[Disposable browser]
+    WORKER --> REDIS[(Temporary reports and screenshots)]
+    REDIS --> APP[Report in the app]
+    APP -->|if saving is enabled| LOCAL
+    LOCAL -->|when the user exports and shares| SHARE[System share sheet]
 ```
 
+## What leaves the device in each analysis tier
 
-## 14. What leaves the device in each analysis tier
+**On-device Quick Check.** The first-use disclosure explains that the destination and followed redirects see the device's IP address and web client. The check requests documents without running JavaScript, rendering pages, or requesting subresources. If a URLhaus key is configured in Settings, the app sends hostnames and the key to abuse.ch for the reputation lookup. If saving is enabled, Quick Check report copies stay in local History. [URLhaus API](https://urlhaus.abuse.ch/api/)
 
-**On-device static quick-check (tier 1):**
-
-- The destination website is contacted **directly from the device**, so it sees the user's IP address and
-  a generic client user-agent — unlike the sandbox tier, where it sees the analysis service. This is
-  disclosed in the consent dialog before the first quick-check.
-- Only the URL's own document is fetched. No subresources, no cookies are sent, no JavaScript executes,
-  nothing is rendered. Nothing about the user (scan history, device identifiers, other scans) is included.
-- Threat-intelligence lookups, when the user configures their own abuse.ch key, send only hostnames —
-  never full URLs — mirroring the backend's minimization. The key itself is stored exclusively on the
-  device and is transmitted only to abuse.ch.
-- Quick-check reports are stored only in the local archive, exactly like sandbox report copies.
-
-**Remote sandbox analysis (tier 2):** unchanged — see sections 5-8.
+**Remote sandbox.** The app sends the URL after the user chooses analysis in a configured build and accepts the first-use sandbox disclosure. The disposable browser runs at the analysis service, so the destination sees the service's connection. See [backend data and retention](#32-data-transmitted-to-the-backend).

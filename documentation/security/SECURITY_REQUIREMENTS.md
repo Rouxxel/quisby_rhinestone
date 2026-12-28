@@ -26,11 +26,12 @@ Requirements are grouped by severity:
 - [x] Scanning a QR code never automatically opens a URL or invokes an external action.
 - [x] Payload parsing/classification is side-effect free.
 - [x] Deep links and custom URI schemes are never invoked automatically.
-- [x] External opening requires explicit user action.
-- [x] High-risk or suspicious destinations require an additional warning before external opening.
+- [x] External opening requires confirmation of the validated destination. The confirmation includes relevant risk or action warnings and is invalidated if the scan changes.
+- [x] Quick Check requires a user action and shows a separate confirmation for a mixed-script lookalike even after general disclosure. Quick Check applies destination policy and deadlines to its static inspection.
+- [x] Sandbox analysis requires a configured API origin and an explicit user action after first-use disclosure.
 - [x] Backend communication uses HTTPS outside local development.
 - [x] Non-URL payloads are not submitted for remote web analysis.
-- [x] Wi-Fi passwords and token-like secrets are redacted by default.
+- [x] Wi-Fi passwords, authenticator data, and recognized URL credentials start masked. Copying a Wi-Fi password or an eligible full link from a live scan requires separate clipboard confirmation.
 - [x] Target HTML, JavaScript, and downloaded files are never rendered or executed as live content in the app.
 
 ### Important
@@ -41,7 +42,7 @@ Requirements are grouped by severity:
 - [x] “Delete all scan/report data” clears scan history, local report copies, screenshots/artifacts, and related temporary cache.
 - [x] Resetting application preferences is separate from deleting scan/report content and requires clear confirmation.
 - [x] Local retention/storage-cap cleanup cannot delete data outside application-owned storage.
-- [x] Android/iOS cloud-backup inclusion or exclusion for scan history and artifacts is explicitly configured.
+- [x] Android backup allowlists and the iOS exclusion hint are configured. See [platform backup evidence and limits](../privacy/PRIVACY.md#46-platform-backups).
 - [x] Bulk deletion accounts for SQLite vacuuming or otherwise accurately reports database file size.
 - [x] Production builds do not log full sensitive payloads or local database contents.
 - [x] API responses are validated defensively before display.
@@ -50,6 +51,7 @@ Requirements are grouped by severity:
 
 ### Enhancement
 
+- [ ] Evaluate lifecycle remasking and verify its effect on app-switcher images and assistive interaction before considering native capture controls. See the [screen capture assessment](../privacy/PRIVACY.md#81-mobile-screenshots-and-app-switcher-previews).
 - [ ] Platform attestation such as Play Integrity/App Attest is evaluated for abuse reduction.
 - [ ] Certificate/public-key pinning is evaluated carefully with operational recovery plans.
 - [ ] Encrypted local history/storage is evaluated for higher-risk users, with key-management complexity explicitly considered.
@@ -186,7 +188,8 @@ Requirements are grouped by severity:
 - [ ] production access to artifacts is role-restricted and auditable.
 - [x] local history can be disabled/cleared.
 - [x] local storage usage is visible and deletion behavior is tested.
-- [x] sensitive non-URL payloads are redacted or omitted from persistent local history according to settings.
+- [x] New sensitive entries omit raw data and images. Sensitive report copies retain only minimized evidence, and legacy rows remain readable with masked previews.
+- [x] Redacted exports omit raw content, stored hashes and legacy file paths. Complete exports and opted-in images require confirmation before the archive is created.
 - [x] threat-intelligence provider sharing is documented and minimized.
 - [x] crash reporting, if added, strips scan contents and URLs.
 
