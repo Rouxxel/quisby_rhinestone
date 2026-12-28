@@ -205,10 +205,11 @@ void main() {
     expect(find.byKey(const Key('static-tier-banner')), findsOneWidget);
     expect(find.textContaining('Risk score 50/100'), findsOneWidget);
     final unavailable = find.text('Sandbox unavailable');
-    await tester.scrollUntilVisible(unavailable, 200, scrollable: find.byType(Scrollable).first);
+    await Scrollable.ensureVisible(tester.element(unavailable), alignment: 0.5);
+    await tester.pump();
+    expect(unavailable.hitTestable(), findsOneWidget);
     await tester.tap(unavailable);
     await tester.pumpAndSettle();
-    expect(unavailable.hitTestable(), findsOneWidget);
     expect(find.text('Deeper analysis in the sandbox'), findsNothing);
     expect(find.byType(AlertDialog), findsNothing);
   });
