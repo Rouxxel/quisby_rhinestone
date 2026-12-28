@@ -652,12 +652,7 @@ Recommended pipeline stages:
 
 ### Mobile
 
-- dependency resolution audit
-- formatting check
-- static analysis
-- unit/widget tests
-- build Android artifact
-- build iOS artifact when macOS runners/signing are available
+Every PR requires secret scanning, Flutter format/analyze/test, and Android debug APK and AAB builds. The unsigned debug iOS build is manual and runs at final backlog closeout. See the [canonical verification commands and workflows](../specs/TECH_STACK.md#2-canonical-cli-commands).
 
 ### Backend
 

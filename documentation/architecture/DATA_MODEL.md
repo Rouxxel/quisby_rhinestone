@@ -236,19 +236,19 @@ Represents one scanned QR payload.
 | `created_at` | timestamp | yes | Row creation time |
 | `updated_at` | timestamp | yes | Row update time |
 
-Sensitive non-URL payloads should generally store redacted previews rather than complete secrets. For URLs, the full URL may be necessary for history usefulness but remains sensitive local data.
+New sensitive entries retain a redacted preview and sanitized classification and heuristic metadata. This includes Wi-Fi passwords, authenticator setup data, and URLs with recognized credential material. The raw payload and QR image are omitted. The stored digest is computed from the redacted preview instead of the original sensitive payload. The scanner rejects oversized input before writing a History entry or image. Existing rows remain readable without a migration and may still contain older retained data. History masks those previews. A stored sensitive URL can offer a redacted copy action. Only an eligible, unchanged saved target can offer analysis or browser handoff.
 
 ### 7.2 LocalAnalysisReportCopy
 
-Represents locally retained report data after remote analysis. This is a local cache/copy, not backend persistence.
+Represents a locally retained Quick Check or sandbox report. Sensitive copies retain status, verdict, indicator metadata, and URL origins, without a page screenshot or free-form diagnostics. Older report copies can omit Quick Check hostname findings. The process timeline stores failed Quick Check categories. When there is no stored verdict, History displays a failure if the latest completed Quick Check failed.
 
 | Field | Type | Required | Description |
 |---|---|---:|---|
 | `id` | UUID/string | yes | Local report copy identifier |
 | `scan_entry_id` | foreign key | yes | Owning scan-history entry |
 | `remote_analysis_id` | string/null | no | Original backend analysis ID, which may expire remotely |
-| `input_url` | string | yes | Submitted URL |
-| `final_url` | string/null | no | Final observed URL |
+| `input_url` | string/null | conditional | Submitted URL, reduced to its origin for a sensitive copy |
+| `final_url` | string/null | no | Final observed URL, reduced to its origin for a sensitive copy |
 | `risk_score` | integer/null | no | Score displayed to user |
 | `risk_level` | enum/null | no | High/suspicious/no-major-indicators/unknown |
 | `confidence` | enum/null | no | Low/medium/high |
@@ -353,21 +353,13 @@ Deletion operations should distinguish:
 
 Deletion must remove database rows and files together. Orphaned files should be cleaned up opportunistically and counted as reclaimable cache/storage where appropriate. Because deleting SQLite rows does not necessarily shrink the database file, bulk deletion should trigger `VACUUM` or an incremental-vacuum strategy when appropriate so the Data & Storage screen reflects reclaimed space.
 
-Platform backup behavior must be deliberate. Scan-history databases and report artifacts should be excluded from operating-system cloud backups where platform controls permit, unless a future product decision explicitly accepts backup-based synchronization.
+See the [platform backup configuration and evidence](../privacy/PRIVACY.md#46-platform-backups).
 
 ### 7.6 Local retention settings
 
-Retention settings may live in `shared_preferences` rather than SQLite because they are simple application preferences. They must still govern SQLite/file cleanup.
+Preferences govern the on-device archive. Saving is enabled by default. Users can use session-only mode, choose retention of 7, 30, or 90 days or keep scans until manual deletion, and set an artifact cap of 10, 25, 50, 100, or 250 MB. The defaults are 30 days and 50 MB. With saving enabled, a non-sensitive scan can retain an available cropped QR image. Keeping a full camera frame is opt-in.
 
-Recommended configurable policies:
-
-- retention duration: 7 days, 30 days, 90 days, or keep until manually deleted; 30 days is the recommended initial default
-- maximum screenshot/artifact storage size; 50 MB is the recommended initial default
-- whether detailed report copies are retained
-- whether screenshots are cached locally
-- session-only/history-disabled mode
-
-Automatic deletion should prefer removing oldest screenshots first, then older nonessential cached artifacts. Basic scan-history entries should not be silently removed by a screenshot cache cap unless the user configured time-based retention or explicitly clears history.
+Artifact-cap cleanup evicts older page images before QR snapshots. Age-based retention and explicit deletion govern the history rows.
 
 ---
 
@@ -478,7 +470,7 @@ Introducing any of these would materially change the privacy and architecture mo
 
 | Table | Purpose |
 |---|---|
-| `scan_entries` | one row per scan: payload type, redacted preview, full content (optional, except Wi-Fi passwords which are never stored), verdict cache, notes |
+| `scan_entries` | one row per scan: payload type, redacted preview, optional raw content for eligible non-sensitive entries, verdict cache, notes |
 | `analysis_report_copies` | server report JSON copies, linked to a scan entry, `is_stale` flag when server TTL expires |
 | `analysis_indicators` | flattened indicator rows for querying |
 | `redirect_hops` | redirect chains per report |

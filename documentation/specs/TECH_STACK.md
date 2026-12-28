@@ -20,14 +20,14 @@ Run in the component directory in an isolated checkout when verifying a factory 
 | Test (Single File/Slice) | `pytest tests/test_health.py` | `flutter test test/features/analysis/analysis_flow_test.dart` |
 | Test (Full Suite in CI) | `pytest --cov --cov-report=xml --cov-report=term` | `flutter test --coverage --exclude-tags golden` |
 
-Backend CI installs Chromium with `python -m playwright install --with-deps chromium` and requires 80% coverage. The repository also builds an Android debug app bundle and runs an unsigned iOS build on macOS. See the [backend workflow](../../.github/workflows/backend.yml) and [mobile workflow](../../.github/workflows/mobile.yml).
+Backend CI installs Chromium with `python -m playwright install --with-deps chromium` and requires 80% coverage. Every PR requires [secret scanning](../../.github/workflows/security.yml), [mobile format, analyzer and non-golden Flutter tests, plus Android debug APK and AAB builds](../../.github/workflows/mobile.yml). The [manual macOS workflow](../../.github/workflows/mobile-ios.yml) runs `flutter build ios --debug --no-codesign` once on the final merged backlog revision at closeout. The [backend workflow](../../.github/workflows/backend.yml) runs on backend or backend-workflow changes.
 
-### Planned Quick Check verification
+### Quick Check verification
 
-Run from `mobile/` as the corresponding issue adds or updates its tests:
+Run from `mobile/`:
 
 - Hostname classifier: `flutter test test/features/quick_check/hostname_spoof_test.dart`.
-- Quick Check integration: `flutter test test/features/quick_check`.
+- Quick Check suite: `flutter test test/features/quick_check`.
 - Consent and report UI: `flutter test test/features/quick_check/quick_check_screen_test.dart`.
 
-Use validated IDNA processing and versioned Unicode confusable data. A package has yet to be selected. If one is needed, verify compatibility with the project's Flutter and Dart toolchain before adopting it.
+The classifier uses the repository's [hostname implementation](../../mobile/lib/features/quick_check/hostname_spoof.dart) and [versioned Unicode tables](../../mobile/lib/features/quick_check/hostname_spoof_data.dart).

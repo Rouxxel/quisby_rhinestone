@@ -150,8 +150,7 @@ Screenshots and reports are derived from hostile content. They are sanitized evi
 
 - Classification is side-effect free.
 - No scanned payload is automatically opened or invoked.
-- External actions require explicit user confirmation.
-- Suspicious/high-risk destinations require additional confirmation.
+- External actions require explicit confirmation of the canonical destination. The confirmation shows action-specific and risk warnings. Changed results invalidate previous approval.
 - Wi-Fi secrets and token-like values are redacted by default.
 
 **Priority:** Critical.
@@ -261,11 +260,11 @@ Screenshots and reports are derived from hostile content. They are sanitized evi
 - evaluate threat-intelligence provider privacy implications.
 - no advertising or behavioral analytics.
 - scan history/report persistence remains local-only.
-- sensitive non-URL payload secrets are redacted or omitted from persistent local history.
+- New sensitive entries omit raw payloads and QR images, and sensitive saved reports retain minimized evidence. Legacy storage may still contain private values. Revealed values can appear in app-switcher views and screen captures. Copying a Wi-Fi password or eligible full link requires separate clipboard confirmation.
 - users can inspect local storage usage and delete individual entries, cached artifacts, or all local data.
 - local retention and storage-cap controls are available.
 - SQLite/artifact deletion behavior is tested, while avoiding claims of forensic secure erasure.
-- Android/iOS backup inclusion/exclusion for sensitive local scan data is explicitly configured.
+- Android backup allowlists and the iOS exclusion hint limit platform backup exposure. See the [evidence and platform caveats](../privacy/PRIVACY.md#46-platform-backups).
 
 **Priority:** Critical for privacy.
 
@@ -574,9 +573,9 @@ Before the first real-user deployment, all of the following must be true:
 | Threat | Mitigation as implemented |
 |---|---|
 | Exported CSV opened in a spreadsheet executes a formula crafted in QR content | Formula-injection escaping: leading `=`, `+`, `-`, `@`, tab, CR are prefixed with an apostrophe (OWASP guidance) |
-| Complete-profile export leaks raw payloads | Default is redacted; complete requires a second explicit warning dialog; Wi-Fi passwords are structurally absent because never stored |
-| Shared export persists in a third-party cloud (Drive etc.) outside app control | Disclosed in the export UI; export is user-initiated; the app itself never uploads; temp files deleted after sharing |
-| Export artifacts left in temp storage | ZIP lives only in the OS temp directory and is deleted when the share sheet closes; failures also recorded in `export_jobs` |
+| Complete or image-bearing export reveals private content | Default is redacted with images off. Complete exports and any image opt-ins require confirmation that describes the profile, date range, and chosen image types. Older retained private data can be present in the complete profile. |
+| Shared export persists in a third-party cloud (Drive etc.) outside app control | The export UI explains that the receiving app or provider controls the copy sent through the system share sheet. |
+| Export artifacts left in temp storage | The app attempts to remove its ZIP from temporary storage when sharing returns. Export generation failures are recorded in `export_jobs`. |
 | Future OAuth integration (Google Drive) token theft | Not implemented; when added, tokens must use platform secure storage and minimal scopes (`drive.file`) - recorded in ADR-0009 |
 
 ## Trust boundaries (as deployed)
@@ -585,7 +584,7 @@ Before the first real-user deployment, all of the following must be true:
 flowchart TD
     subgraph user_device[User device - trust zone 1]
         APP[Flutter app - on-device classification]
-        DB[(Local SQLite - excluded from backups)]
+        DB[(Local SQLite and private image files)]
     end
     subgraph server[Server - trust zone 2 - control plane]
         API[FastAPI]
@@ -595,7 +594,8 @@ flowchart TD
         WRK[Worker + Chromium]
     end
     INTERNET[Untrusted internet]
-    APP -->|HTTPS URL only| API
+    APP -->|Configured sandbox - submitted URL| API
+    APP -->|User-initiated Quick Check| INTERNET
     API --> REDIS
     REDIS --> WRK
     WRK -->|via egress proxy only| INTERNET
@@ -608,17 +608,6 @@ SSRF blocked at both application and egress layers, Redis unexposed, zero URL le
 
 ## Residual risk: non-browser evasion in the static tier
 
-The on-device quick-check (ADR-0011) fetches pages with a plain HTTP client. Sophisticated phishing
-infrastructure fingerprints clients and serves benign-looking content to non-browser visitors while
-serving the attack to real browsers. A clean quick-check is therefore strictly weaker evidence than a
-clean sandbox report. Mitigations are honesty rather than detection: confidence is structurally capped at
-medium, a clean result with low confidence degrades to `unknown` rather than `no_major_indicators`, the
-report banner states the limitation on every quick-check, and the escalation path to the sandbox tier is
-offered on the same screen.
+The on-device Quick Check fetches a bounded document through a plain web client. Pages can behave differently in a browser. The static verdict requires complete, usable HTML to show **No major warning signs**. Missing optional reputation evidence lowers confidence. Missing page evidence leads to **Unknown** unless stronger indicators support a higher verdict. The network and scoring constraints are described in the [Quick Check product requirements](../product/PRD.md#74-on-device-quick-check).
 
-A second accepted difference: because the connection originates from the device, a malicious destination
-learns the user's IP address and rough location. This is disclosed before first use and is the reason the
-feature is opt-in rather than automatic. The SSRF destination policy (ported to Dart with a parity test
-corpus) prevents the quick-check itself from becoming a probe of the user's local network: private,
-loopback, link-local, and metadata destinations are refused before connecting, after DNS resolution, at
-every redirect hop.
+Quick Check connects directly. The website sees the user's IP address, as disclosed before the first check. A mixed-script lookalike warning can require confirmation after this disclosure. The destination policy governs the original URL, DNS results, and each followed redirect.

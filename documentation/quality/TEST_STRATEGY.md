@@ -94,7 +94,7 @@ Test that result screens:
 - display raw or redacted content appropriately
 - show correct warnings for sensitive actions
 - expose copy/open actions only where appropriate
-- require additional confirmation for high-risk external opens
+- require destination-bound confirmation for supported external opens, add risk warnings where applicable, and reject cancelled or stale approvals
 - handle offline mode accurately
 - display unknown/failed analysis states correctly
 - expose local-history and deletion controls with accurate confirmation copy
@@ -108,8 +108,13 @@ Test that result screens:
 - permission permanently denied flow
 - camera unavailable behavior
 - returning to scanner after result flow
+- camera and gallery input at the shared UTF-16 and UTF-8 limits, plus oversized input with no actions or QR artifacts
 
-### 4.4 API-client tests
+### 4.4 Quick Check and API-client tests
+
+Quick Check fixtures cover the hostname consent gate when disclosure is already accepted, cancellation with zero requests, redirect-hop attribution, retained evidence on failure, fetch and controller deadlines, and manual retry. Verify that usable complete HTML can yield a low-confidence clean result with no reputation answer, incomplete evidence yields Unknown when there are no stronger findings, and suspicious or high-risk indicators retain their verdicts. History should show a failed latest completed check only when no verdict is stored.
+
+Test standalone scan, saved scan, Quick Check report, and direct analysis routes with no configured origin. With an origin configured, test consent, offline submission, and progress only after acceptance.
 
 Using mocked HTTP responses:
 
@@ -129,7 +134,7 @@ SQLite/repository tests must cover:
 
 - scan-entry insertion and retrieval
 - schema migrations across database versions
-- redaction of sensitive non-URL payload fields
+- minimized storage for sensitive URLs, Wi-Fi, and authenticator data, including safe legacy previews, omission of QR images and credential-derived hashes, and minimized report copies
 - local report-copy insertion and association with scan entries
 - artifact metadata insertion and file-path validation
 - foreign-key cascading behavior
@@ -171,6 +176,10 @@ Required before release:
 - app backgrounding during analysis
 - network loss during analysis
 - high-risk warning flow
+
+**F-11 physical-device evidence is pending.** The user reported that the checklist appeared to pass on a Seeker running Android 16/API 36 and saw an Unknown result with a destination-unreachable message. The tested commit is unverified, and the report did not record request counts or controlled redirect attribution. The user accepted this Android observation for the current pass. No iPhone was available, and iOS runtime behavior remains unverified.
+
+For F-11, record the exact build revision, model, OS, and fixture. Scan a synthetic lookalike QR, repeat from saved History, and check that the warning precedes contact even after general disclosure acceptance. Observe the controlled endpoint or request log to verify zero requests on cancel. At larger text sizes verify that the ASCII and Unicode labels are readable and selectable and that TalkBack or VoiceOver distinguishes the hostname evidence. Use a controlled failure or redirect to verify retained evidence or attribution to the correct hop.
 
 ---
 
@@ -303,8 +312,9 @@ Test rejection or safe handling for:
 
 - Wi-Fi password hidden by default
 - deliberate reveal action works
-- copy actions warn for sensitive content where appropriate
-- remote-analysis disclosure is visible before submission
+- full-link and Wi-Fi password copies require separate system clipboard confirmation bound to the live result
+- first-use disclosures distinguish direct contact from configured remote analysis
+- exports default to redacted text, omit stored hashes and free text, and use origins for web fields. Complete exports and opted-in images require current confirmation before creating the ZIP
 - Data & Storage controls are understandable and accurately labeled
 
 ### 7.4 Device capture and app-switcher privacy
@@ -329,6 +339,10 @@ Test rejection or safe handling for:
 Keep only synthetic evidence and record untested capture paths explicitly. An emulator, a visual screenshot, or an unsigned iOS build cannot verify physical-device timing, hardware screenshot behavior, or screen-reader speech. See the [privacy assessment and recommended default](../privacy/PRIVACY.md#81-mobile-screenshots-and-app-switcher-previews).
 
 ---
+
+### 7.5 Platform backup verification
+
+The [F-08 evidence](https://github.com/Rouxxel/quisby_rhinestone/pull/29) is an Android 14/API 34 LocalTransport emulator run. Confirm that the synthetic SharedPreferences control restores and the scan database and representative files are absent before app launch. Legacy and device-transfer rules were inspected in source and packaged resources. For iOS, the evidence is Swift source review and a mocked method-channel test. See the [platform limits and pending verification](../privacy/PRIVACY.md#46-platform-backups).
 
 ## 8. Risk-scoring and report tests
 
@@ -443,6 +457,8 @@ Test with:
 - one-handed/mobile layouts
 - non-technical users
 
+The [F-16 widget tests and renders](https://github.com/Rouxxel/quisby_rhinestone/pull/39) cover four full verdict labels at 1×, 1.2×, and 2× text scale on a 320 dp layout and check the spoken-label semantics. Physical screen-reader navigation and speech remain part of device QA.
+
 Important comprehension checks:
 
 - user understands scan did not automatically open anything
@@ -455,14 +471,13 @@ Important comprehension checks:
 
 ## 12. CI/CD test gates
 
-Recommended minimum CI gates:
+### Every pull request
 
-### Mobile pull request
+- [Secret scanning](../../.github/workflows/security.yml)
+- [Dart format, Flutter analyze, and the non-golden Flutter suite](../../.github/workflows/mobile.yml)
+- [Android debug APK and AAB build](../../.github/workflows/mobile.yml)
 
-- formatting/static analysis
-- unit tests
-- widget tests
-- dependency/lockfile consistency
+The [unsigned iOS debug build](../../.github/workflows/mobile-ios.yml) runs manually once on the final merged backlog revision at closeout. A build alone cannot establish iOS runtime behavior.
 
 ### Backend pull request
 
@@ -522,25 +537,7 @@ A security-critical feature is done only when:
 
 ## Addendum: CI test execution (as implemented)
 
-GitHub Actions now executes the strategy on every push/PR:
-
-```mermaid
-flowchart LR
-    PUSH[push or PR] --> M{mobile paths changed?}
-    PUSH --> B{backend paths changed?}
-    M --> FL[flutter analyze + test + coverage]
-    M --> APK[Android APK and AAB build]
-    M --> IOS[iOS no-codesign build on macOS]
-    B --> PY[ruff + mypy strict + pytest 396 tests]
-    B --> DKR[Docker image builds + Trivy + pip-audit]
-    PUSH --> SEC[gitleaks secret scan]
-    FL --> GATE[merge gate]
-    APK --> GATE
-    IOS --> GATE
-    PY --> GATE
-    DKR --> GATE
-    SEC --> GATE
-```
+See the [canonical verification commands](../specs/TECH_STACK.md#2-canonical-cli-commands). On pushes to `main`, the mobile and backend workflows filter relevant paths. On pull requests the mobile and security checks run regardless of changed paths, and the backend workflow filters for backend or backend-workflow changes.
 
 Environment notes discovered in practice:
 

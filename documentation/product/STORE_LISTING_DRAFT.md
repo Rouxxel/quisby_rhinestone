@@ -29,23 +29,19 @@ passwords and tokens are masked by default.
 
 **Want a second opinion on a link?**
 
-If you choose, a link can be sent to a remote analysis service that opens it inside a
-disposable browser environment — never on your phone. You get a report: where the link
-really leads, whether it appears in threat-intelligence blocklists, what the page tries
-to do, and a screenshot taken inside the sandbox. The report comes with a plain-language
-verdict **and an honest statement of its limits**: a quiet page today says nothing about
-what it might host tomorrow, and no analysis can guarantee that a destination is safe.
+Choose Quick Check to inspect the link's page directly from your phone without running it. The website sees your IP address. A clean result describes what the static check could observe. Some links require a separate lookalike warning before the check begins.
+
+If a remote analysis service is configured, you can send the link to a disposable browser there for a deeper inspection. The report shows redirects, observed warning signs, and a screenshot when available. Both checks describe the evidence they could collect at the time.
 
 **Private by design**
 
 - No accounts, no advertising, no analytics or tracking.
 - Scanning and classification happen on your device.
-- Only links you explicitly submit ever leave your phone — everything else is decoded
-  locally.
+- You choose whether to contact a website with Quick Check, send a link to a configured analysis service, hand a destination to another app, or share an export.
 - Analysis reports on the service expire automatically within minutes and cannot be
   recovered afterward.
 - Your history stays on your device under your control: inspect storage usage, delete
-  individual entries or everything, or export your data as CSV files whenever you like.
+  individual entries or everything, or export selected history as CSV files in a ZIP. Redacted export is the default, and images are optional.
 
 **What this app does not do**
 
@@ -76,17 +72,13 @@ otherwise noted. Recommended set (order matters — first two carry the most wei
 6. **Export screen** — redaction profile selection (portability story).
 7. **Dark theme scanner or report** — one dark variant if slots remain.
 
-Capture method: `flutter run` on the emulator, use the emulator's screenshot button or
-`adb shell screencap`. Seed the history with a handful of realistic scans first (a URL,
-a Wi-Fi code, a contact card) so screens don't look empty. Do not use real personal data
+For capture, run `flutter run` from `mobile/` on the emulator and use its screenshot button. Capture a Quick Check report for the standalone build, or use the [explicit sandbox configuration](../../mobile/README.md#getting-started) if the build includes that service. Seed History with synthetic URL, Wi-Fi, and contact scans. Do not use real personal data
 in any screenshot — use obviously fictional examples (example.com, "Oakhaven Guest
 Network", fictional contact).
 
 ## Reviewer notes (for store review submission)
 
-- The app uses the camera solely to scan QR/barcodes in the live viewfinder; camera
-  frames are decoded in memory and never recorded or transmitted.
+- The viewfinder detects QR codes and decodes frames on-device. Saving scans can retain an available cropped QR image for an ordinary result. Keeping the full camera frame requires a separate setting. Sensitive QR images are hidden and omitted from new history.
 - The "scan from image" feature reads QR codes from user-picked photos.
-- Remote analysis is user-initiated per link; the app explains this in the UI before the
-  first submission (one-time disclosure).
+- The app shows separate first-use disclosures for direct Quick Check and configured remote analysis. Every external app handoff has its own confirmation. The app shares an export only when the user chooses to do so.
 - No account system, no user-generated content, no purchases.

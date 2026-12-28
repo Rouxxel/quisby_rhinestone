@@ -314,15 +314,13 @@ The exact production choice should be recorded in an architecture decision recor
 
 ## 12. Mobile local storage deployment considerations
 
-The mobile application does not require backend account or synchronization infrastructure.
+The mobile app starts in standalone mode when `API_BASE_URL` is omitted. Scanning, local History, Quick Check and confirmed external handoffs can run independently of the sandbox. To opt into remote analysis, configure the API origin at build time. Run from `mobile/` on an Android emulator with the development backend running:
 
-If scan history is implemented:
+```bash
+flutter run --dart-define=APP_ENV=development --dart-define=API_BASE_URL=http://10.0.2.2:8000
+```
 
-- use local SQLite/`sqflite` only
-- keep it on-device
-- provide deletion controls
-- do not synchronize it with the backend
-- support session-only/no-history behavior
+The current GitHub [debug](../../.github/workflows/mobile.yml) and [tagged release](../../.github/workflows/release.yml) Android build commands omit this define, so those artifacts run standalone. Configured production endpoints require HTTPS. See [mobile build configuration](../../mobile/README.md#build-time-configuration) and [the archive backup rules](../privacy/PRIVACY.md#46-platform-backups).
 
 ---
 
@@ -346,12 +344,7 @@ Recommended stages:
 
 ### Mobile
 
-1. dependency resolution
-2. format/analyze
-3. unit/widget tests
-4. Android build
-5. iOS build where available
-6. optional distribution to internal testers
+Every PR requires secret scanning, Flutter formatting, analysis and non-golden tests, and the Android debug APK/AAB build. Run the [manual unsigned iOS build](../../.github/workflows/mobile-ios.yml) at final backlog closeout on the merged revision. See the [canonical commands](../specs/TECH_STACK.md#2-canonical-cli-commands).
 
 ### Deployment protections
 
