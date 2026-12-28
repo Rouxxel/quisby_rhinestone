@@ -10,7 +10,6 @@ import '../helpers/test_storage.dart';
 import 'scan_repository_test.dart' show report;
 
 void main() {
-  TestWidgetsFlutterBinding.ensureInitialized();
   late TestStorage t;
   late ExportService service;
 
@@ -173,7 +172,9 @@ void main() {
       }
       expect(csv(textArchive, 'scan_entries.csv'), contains('https://example.test'));
       expect(csv(textArchive, 'analysis_reports.csv'), contains('https://example.test'));
-      expect(csv(textArchive, 'analysis_indicators.csv'), contains('credential_form'));
+      final indicators = csv(textArchive, 'analysis_indicators.csv');
+      expect(indicators, contains(',page_behavior,high,medium,'));
+      expect(indicators, isNot(contains('credential_form')));
       expect(csv(textArchive, 'redirect_hops.csv'), contains('https://example.test'));
 
       final withImages = unzip(

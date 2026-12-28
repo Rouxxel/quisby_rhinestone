@@ -2,12 +2,10 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:archive/archive.dart';
-import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
 import 'package:quisby_rhinestone/core/storage/app_directories.dart';
 import 'package:quisby_rhinestone/data/artifact_store.dart';
 import 'package:quisby_rhinestone/data/export/csv_codec.dart';
-import 'package:quisby_rhinestone/features/analysis/indicator_catalog.dart';
 import 'package:quisby_rhinestone/features/payload_result/payload.dart';
 import 'package:quisby_rhinestone/features/payload_result/url_heuristics.dart';
 import 'package:sqflite/sqflite.dart';
@@ -138,13 +136,10 @@ class ExportService {
     }
 
     final complete = options.profile == ExportProfile.complete;
-    final catalog = !complete && indicators.isNotEmpty
-        ? IndicatorCatalog.fromJson(await rootBundle.loadString(IndicatorCatalog.assetPath))
-        : null;
     final archive = Archive()
       ..addFile(_textFile('scan_entries.csv', _scanEntriesCsv(entries, complete: complete)))
       ..addFile(_textFile('analysis_reports.csv', _reportsCsv(reports, complete: complete)))
-      ..addFile(_textFile('analysis_indicators.csv', _indicatorsCsv(indicators, complete: complete, catalog: catalog)))
+      ..addFile(_textFile('analysis_indicators.csv', _indicatorsCsv(indicators, complete: complete)))
       ..addFile(_textFile('redirect_hops.csv', _hopsCsv(hops, complete: complete)))
       ..addFile(_textFile('scan_process_events.csv', _eventsCsv(events, complete: complete)));
 
@@ -299,17 +294,13 @@ class ExportService {
       ],
   ]);
 
-  String _indicatorsCsv(
-    List<Map<String, Object?>> rows, {
-    required bool complete,
-    required IndicatorCatalog? catalog,
-  }) => CsvCodec.encode([
+  String _indicatorsCsv(List<Map<String, Object?>> rows, {required bool complete}) => CsvCodec.encode([
     ['report_copy_id', 'position', 'code', 'category', 'severity', 'confidence', 'message'],
     for (final row in rows)
       [
         row['report_copy_id'],
         row['position'],
-        if (complete || catalog?.entries.containsKey(row['code']) == true) row['code'] else null,
+        if (complete) row['code'] else null,
         row['category'],
         row['severity'],
         row['confidence'],
