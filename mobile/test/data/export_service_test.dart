@@ -10,6 +10,7 @@ import '../helpers/test_storage.dart';
 import 'scan_repository_test.dart' show report;
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
   late TestStorage t;
   late ExportService service;
 
@@ -102,6 +103,89 @@ void main() {
       expect(entries, isNot(contains('classification_json')));
       expect(entries, isNot(contains('secret123')));
       expect(entries, isNot(contains('user:pw')));
+    });
+
+    test('redacted archive omits legacy content and derivatives from every table and manifest', () async {
+      const marker = 'fixture-legacy-private-data';
+      final id = await t.repository.saveScan(t.scan('https://example.test/', snapshot: await pngBytes()));
+      final reportId = await t.repository.saveReportCopy(
+        id,
+        report,
+        screenshot: await pngBytes(),
+        screenshotMimeType: 'image/png',
+      );
+      const privateUrl = 'https://example.test/private/$marker?next=$marker';
+      await t.db.update(
+        'scan_entries',
+        {
+          'payload_preview': privateUrl,
+          'payload_full': privateUrl,
+          'payload_hash': marker,
+          'remote_analysis_id': marker,
+        },
+        where: 'id = ?',
+        whereArgs: [id],
+      );
+      await t.db.update(
+        'analysis_report_copies',
+        {
+          'input_url': privateUrl,
+          'final_url': 'https://$marker:fixture@example.test/path',
+          'summary': marker,
+          'remote_analysis_id': marker,
+          'report_json': jsonEncode({'unknownKey': marker}),
+        },
+        where: 'id = ?',
+        whereArgs: [reportId],
+      );
+      await t.db.update('analysis_indicators', {'message': marker}, where: 'report_copy_id = ?', whereArgs: [reportId]);
+      await t.db.update(
+        'analysis_indicators',
+        {'code': marker},
+        where: 'report_copy_id = ? AND code != ?',
+        whereArgs: [reportId, 'credential_form'],
+      );
+      await t.db.update('redirect_hops', {'url': privateUrl}, where: 'report_copy_id = ?', whereArgs: [reportId]);
+      await t.db.update(
+        'scan_process_events',
+        {
+          'detail_json': jsonEncode({'unknown': marker}),
+        },
+        where: 'scan_entry_id = ?',
+        whereArgs: [id],
+      );
+      final files = await t.db.query('local_artifacts');
+      for (final (i, file) in files.indexed) {
+        final name = '$marker-$i.png';
+        await t.artifacts.fileFor(file['relative_path']! as String).rename(t.artifacts.fileFor(name).path);
+        await t.db.update(
+          'local_artifacts',
+          {'relative_path': name, 'sha256': marker},
+          where: 'id = ?',
+          whereArgs: [file['id']],
+        );
+      }
+      final textArchive = unzip((await service.export(const ExportOptions())).file);
+      expect(textArchive.files, hasLength(7));
+      for (final file in textArchive.files) {
+        expect(file.name, isNot(contains(marker)));
+        expect(utf8.decode(file.content as List<int>), isNot(contains(marker)), reason: file.name);
+      }
+      expect(csv(textArchive, 'scan_entries.csv'), contains('https://example.test'));
+      expect(csv(textArchive, 'analysis_reports.csv'), contains('https://example.test'));
+      expect(csv(textArchive, 'analysis_indicators.csv'), contains('credential_form'));
+      expect(csv(textArchive, 'redirect_hops.csv'), contains('https://example.test'));
+
+      final withImages = unzip(
+        (await service.export(const ExportOptions(includeSnapshots: true, includeArtifacts: true))).file,
+      );
+      final imageMembers = withImages.files.where((file) => file.name.startsWith('artifacts/'));
+      expect(imageMembers, hasLength(2));
+      for (final file in imageMembers) {
+        expect(file.name, isNot(contains(marker)));
+        expect(csv(withImages, 'artifacts.csv'), contains(file.name.substring('artifacts/'.length)));
+      }
+      expect(csv(withImages, 'artifacts.csv'), isNot(contains(marker)));
     });
 
     test('complete export includes retained payloads but cannot recover newly omitted credentials', () async {
