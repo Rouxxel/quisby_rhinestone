@@ -144,17 +144,29 @@ class HistoryDetailScreen extends ConsumerWidget {
             final uri = destination?.uri;
             final facts = _urlFactsFor(uri);
             final findingsCount = detail.heuristics.length + facts.length;
-            final hasSnapshot = entry.snapshotPath != null && artifacts.fileFor(entry.snapshotPath!).existsSync();
-            final unsafeLegacy = uri == null && rawUrl != null && rawUrl.contains('@');
-            final redactedUrl = uri == null ? null : Redaction.url(uri.replace(userInfo: ''));
-            final preview = switch (redactedUrl) {
-              final String text when text.length > PayloadCodec.maxPreviewLength =>
-                '${text.substring(0, PayloadCodec.maxPreviewLength)}…',
-              final String text => text,
-              null when unsafeLegacy => 'Hidden because this web address may contain credentials.',
-              null => entry.preview,
+            final storedPreview = Redaction.payloadText(entry.preview);
+            final storedFull = detail.payloadFull;
+            final safeFull = storedFull == null ? null : Redaction.payloadText(storedFull);
+            final redactedUrl = uri == null ? null : Redaction.url(uri);
+            final maskedUrl = uri != null && redactedUrl != uri.toString();
+            final sensitive =
+                entry.sensitive ||
+                maskedUrl ||
+                safeFull != storedFull ||
+                storedPreview != entry.preview ||
+                storedPreview.contains(Redaction.mask);
+            final hasSnapshot =
+                !sensitive && entry.snapshotPath != null && artifacts.fileFor(entry.snapshotPath!).existsSync();
+            final safePreview = redactedUrl ?? storedPreview;
+            final preview = safePreview.length > PayloadCodec.maxPreviewLength
+                ? '${safePreview.substring(0, PayloadCodec.maxPreviewLength)}…'
+                : safePreview;
+            final copyText = switch (redactedUrl) {
+              final String text when maskedUrl => text,
+              final String _ => rawUrl,
+              null when safeFull == storedFull => rawUrl,
+              _ => null,
             };
-            final copyText = unsafeLegacy ? null : (uri != null && uri.userInfo.isNotEmpty ? redactedUrl : rawUrl);
             final actionUri = UrlHeuristics.webActionUri(uri);
             final actions = copyText == null
                 ? null
@@ -162,6 +174,7 @@ class HistoryDetailScreen extends ConsumerWidget {
                     key: ValueKey((entry.id, actionUri)),
                     destination: actionUri,
                     copyText: copyText,
+                    copyIsRedacted: maskedUrl,
                     entryId: entry.id,
                     report: report,
                   );
@@ -207,8 +220,7 @@ class HistoryDetailScreen extends ConsumerWidget {
                         entry.payloadType == PayloadType.url ? Redaction.webPreview(preview) : preview,
                         style: theme.textTheme.bodyLarge,
                       ),
-                      if (entry.sensitive)
-                        Text('Secrets such as Wi-Fi passwords are never stored.', style: theme.textTheme.bodySmall),
+                      if (sensitive) Text('Sensitive details are hidden in history.', style: theme.textTheme.bodySmall),
                       if (findingsCount > 0) ...[
                         const SizedBox(height: 12),
                         Text('Findings', style: _sectionTitleStyle(theme)),
@@ -238,10 +250,13 @@ class HistoryDetailScreen extends ConsumerWidget {
                           'Static inspection — no JavaScript was run. Weaker evidence than a sandbox analysis.',
                           key: Key('static-inspection-label'),
                         ),
-                      if (report.report['summary'] != null) DropCapParagraph(report.report['summary']! as String),
+                      if (report.report['summary'] case final String summary)
+                        DropCapParagraph(Redaction.payloadText(summary)),
                     ],
                     footer: [
-                      if (report.screenshotPath != null && artifacts.fileFor(report.screenshotPath!).existsSync())
+                      if (!sensitive &&
+                          report.screenshotPath != null &&
+                          artifacts.fileFor(report.screenshotPath!).existsSync())
                         Image.file(artifacts.fileFor(report.screenshotPath!), semanticLabel: 'Page screenshot'),
                     ],
                   ),
@@ -313,6 +328,7 @@ class _UrlActions extends ConsumerWidget {
   const new({
     required this.destination,
     required this.copyText,
+    required this.copyIsRedacted,
     required this.entryId,
     required this.report,
     super.key,
@@ -320,6 +336,7 @@ class _UrlActions extends ConsumerWidget {
 
   final Uri? destination;
   final String copyText;
+  final bool copyIsRedacted;
   final String entryId;
   final ReportCopy? report;
 
@@ -360,7 +377,11 @@ class _UrlActions extends ConsumerWidget {
             const SizedBox(height: 8),
           ],
         ],
-        EngravedButton(label: 'Copy', icon: Icons.copy, onPressed: () => _copy(context, ref)),
+        EngravedButton(
+          label: copyIsRedacted ? 'Copy redacted link' : 'Copy',
+          icon: Icons.copy,
+          onPressed: () => _copy(context, ref),
+        ),
       ],
     );
   }
