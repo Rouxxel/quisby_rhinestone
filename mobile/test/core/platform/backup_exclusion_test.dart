@@ -14,18 +14,14 @@ String _xmlSection(String source, String name) =>
 String _readXml(String path) =>
     File('$_androidMain/$path').readAsStringSync().replaceAll(RegExp(r'<!--[\s\S]*?-->'), '');
 
-void _expectBackupPolicy(String rules) {
-  final excludedDomains = <String, String>{
-    for (final match in RegExp(r'<exclude\b[^>]*/>').allMatches(rules))
-      RegExp(r'\bdomain="([^"]+)"').firstMatch(match[0]!)![1]!: RegExp(r'\bpath="([^"]+)"').firstMatch(match[0]!)![1]!,
-  };
-  for (final domain in ['root', 'file', 'database', 'external']) {
-    expect(excludedDomains[domain], anyOf('.', './'), reason: 'Exclude the entire $domain directory.');
-  }
-  expect(excludedDomains.keys, isNot(contains('sharedpref')));
-  expect(excludedDomains.keys, isNot(contains('device_sharedpref')));
-  // An include list would change the default eligibility of shared preferences.
-  expect(RegExp(r'<include\b').hasMatch(rules), isFalse);
+void _expectPreferencesOnly(String rules) {
+  final includes = RegExp(r'<include\b[^>]*/>').allMatches(rules);
+  expect(includes, hasLength(1));
+  final include = includes.single[0]!;
+  expect(RegExp(r'\bdomain="([^"]+)"').firstMatch(include)?[1], 'sharedpref');
+  expect(RegExp(r'\bpath="([^"]+)"').firstMatch(include)?[1], anyOf('.', './'));
+  // A root exclusion can also suppress preferences during Android restores.
+  expect(RegExp(r'<exclude\b').hasMatch(rules), isFalse);
 }
 
 void main() {
@@ -46,14 +42,14 @@ void main() {
     expect(applicationTag, contains('android:dataExtractionRules="@xml/data_extraction_rules"'));
   });
 
-  test('Android legacy backup rules exclude scan file domains', () {
-    _expectBackupPolicy(_xmlSection(_readXml('res/xml/backup_rules.xml'), 'full-backup-content'));
+  test('Android legacy backup rules allow only shared preferences', () {
+    _expectPreferencesOnly(_xmlSection(_readXml('res/xml/backup_rules.xml'), 'full-backup-content'));
   });
 
   for (final section in ['cloud-backup', 'device-transfer']) {
-    test('Android $section rules exclude scan file domains', () {
+    test('Android $section rules allow only shared preferences', () {
       final rules = _xmlSection(_readXml('res/xml/data_extraction_rules.xml'), 'data-extraction-rules');
-      _expectBackupPolicy(_xmlSection(rules, section));
+      _expectPreferencesOnly(_xmlSection(rules, section));
     });
   }
 
